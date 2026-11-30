@@ -48,10 +48,30 @@ Move the cursor outside the equation and confirm that raw source mode is disable
 
 The command opens the platform printing flow. Select the operating system's PDF destination where available. Browser preview and native webviews can offer different print behavior.
 
+## A note or folder is missing from the sidebar
+
+The sidebar lists `.md` and `.markdown` files only. It skips hidden entries (names starting with a dot), `node_modules` and anything matched by the workspace's `.gitignore`. Files that other programs add appear automatically within a moment of being written.
+
+## A preview card shows only the address
+
+The site may block metadata fetches, the page may need a sign-in, or the address is on your local network, which is never fetched. Failed fetches are retried after a week. Delete `~/.narra/cache/previews` to retry sooner, or turn previews off in Preferences.
+
+## A link shows as missing although the note exists
+
+Link names ignore case and the `.md` extension, but not other differences such as spaces versus hyphens. Links inside code spans and fenced code blocks are not links. If two notes share a name, add the folder, as in `[[physics/notes]]`, to choose one.
+
+## "That note is open in another window"
+
+A note can be open in only one window at a time. Narra focuses the window that has it, often a single-file window opened from the terminal. Close that window to open the note in the workspace.
+
+## `--wait` returns immediately with "The requested document could not be opened"
+
+Builds before the workspace release had a race on Windows. The launcher's acknowledgement socket was left non-blocking, so the read failed whenever the window took longer to open than the launcher took to read. Rebuild from the current source.
+
 ## Current verification limits
 
-Frontend TypeScript checks, production bundling and Windows Rust compilation have succeeded. A later native smoke test failed during the deferred-file-creation check and reported that the requested document could not be opened. Its root cause remains unresolved.
+Frontend TypeScript checks, production bundling, Windows Rust compilation and the workspace index unit tests (`cargo test`) pass. On Windows, scripted UI automation of the debug build has exercised workspaces, the finder, history, note creation, rename, move, delete, external changes, the welcome and empty screens, launch routing, deferred file creation, `--wait`, wiki-link rendering, following and completion, backlinks, link rewriting on rename, full-text search, the outline, images, pasted attachments, link handling, preview cards (with live YouTube and GitHub fetches) and the memory and CPU monitor.
 
-Native file routing, waiting, external reload, printing and Linux behavior therefore need end-to-end verification. The startup, frame-time and memory targets have not been benchmarked.
+Printing, Linux behavior and production bundles still need end-to-end verification. The startup, frame-time and memory targets have not been benchmarked.
 
 When reporting a problem, include the operating system, application version or commit, launch command, relevant error text and minimal disposable input that reproduces it.

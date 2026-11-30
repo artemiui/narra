@@ -12,7 +12,7 @@ Desktop configuration lives at `~/.narra/config.json`, normally `C:\Users\<user>
 | body | Georgia | Font family string |
 | mono | Consolas | Font family string |
 | size | 19 | 12–32 px |
-| height | 1.65 | 1.2–2.2 |
+| height | 1.35 | 1.0–2.2 (Preferences: Line spacing) |
 | width | 740 | 540–1100 px |
 | scale | 1 | 0.85–1.35 |
 | bg | #faf8f5 | Six-digit hex color |
@@ -25,6 +25,8 @@ Desktop configuration lives at `~/.narra/config.json`, normally `C:\Users\<user>
 | typewriter | false | Boolean |
 | expand | true | Boolean |
 | delay | 300 | 100–2000 ms |
+| previews | true | Boolean: fetch link previews and web images (Preferences: Show link previews and web images) |
+| monitor | true | Boolean: show memory and CPU use in the title bar |
 
 Numeric values are clamped to supported ranges. Missing or invalid values fall back to defaults when loaded through the preference validator. Unknown keys are omitted when the settings object is persisted.
 
@@ -49,7 +51,7 @@ Choose Custom to use `bg`, `ink` and `accent`. In the current implementation the
   "body": "Georgia",
   "mono": "Consolas",
   "size": 19,
-  "height": 1.65,
+  "height": 1.35,
   "width": 740,
   "scale": 1,
   "bg": "#faf8f5",
@@ -72,3 +74,11 @@ Use Open raw config.json in the Preferences footer or its command-palette entry.
 The raw configuration file may start as an empty buffer if it has never been created. Insert a valid JSON object, such as the example above, before saving.
 
 Reset defaults restores the complete default settings object and persists it. If an invalid configuration prevents the intended appearance, use this action or replace the file with valid JSON and reopen the application. Startup currently falls back to defaults when the native configuration command fails.
+
+## Application state
+
+Narra keeps its recent workspaces in `~/.narra/state.json`, most recent first. Plain `narra` reopens the first one that still exists. Deleting the file only clears that list.
+
+The webview's local storage remembers per-workspace interface state: whether the sidebar is open, its width, which folders are expanded, and the last open note. It also remembers recently used palette commands. None of this is written into your notes folder.
+
+Set the `NARRA_HOME` environment variable to keep configuration, state and launch files somewhere other than `~/.narra`, for example a disposable folder while testing.

@@ -1,11 +1,11 @@
 import { EditorState, Compartment, Transaction } from "@codemirror/state";
-import { EditorView, keymap, drawSelection } from "@codemirror/view";
+import { EditorView, keymap, drawSelection, placeholder } from "@codemirror/view";
 import { history, historyKeymap, defaultKeymap } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { save as choosePath } from "@tauri-apps/plugin-dialog";
+import { save as choosePath, open as chooseFolder } from "@tauri-apps/plugin-dialog";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "./style.css";
@@ -13,21 +13,41 @@ import { engine, preview, inMath, insertTemplate, equationRanges } from "./edito
 import { structures } from "./commands/structures";
 import { symbols } from "./commands/symbols";
 import { appearance, settings, defaults, readPreferences, type Pref } from "./settings";
-const native = isTauri(),
-  dialog = document.querySelector("dialog")!,
-  panel = document.querySelector<HTMLElement>("#panel")!;
-const title = document.querySelector("#name")!,
+import { api, native, split, trashName, type Buffer, type Session, type Tree } from "./api";
+import { choose, type Row } from "./palette";
+import { Sidebar, memory } from "./sidebar";
+import { closeMenu } from "./menu";
+import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost } from "./links";
+import { syntaxTree } from "@codemirror/language";
+import { media, mediaPreview, type MediaHost } from "./media";
+import markSvg from "../brand/narra-mark.svg?raw";
+
+const dialog = document.querySelector("dialog")!,
+  panel = document.querySelector<HTMLElement>("#panel")!,
+  title = document.querySelector<HTMLElement>("#name")!,
+  blank = document.querySelector<HTMLElement>("#blank")!,
+  toastEl = document.querySelector<HTMLElement>("#toast")!,
+  sideToggle = document.querySelector<HTMLButtonElement>("#side-toggle")!,
   mode = new Compartment();
 let path: string | null = null,
-  diskVersion = 0, revision = 0,
+  rel: string | null = null,
+  diskVersion = 0,
+  revision = 0,
   saved = 0,
   timer = 0,
   external = false,
   queue = Promise.resolve(),
   prefsQueue = Promise.resolve();
 let p = { ...defaults },
-  view: EditorView;
+  view: EditorView,
+  sidebar: Sidebar | null = null,
+  session: Session = { root: null, name: null, welcome: false, recent: [], notesHome: null };
 const actions: Record<string, () => unknown> = {};
+/** Editor states of recently visited notes, so cursor, scroll and undo survive switching. */
+const states = new Map<string, { state: EditorState; scroll: number }>();
+const back: string[] = [],
+  ahead: string[] = [];
+
 function message(heading: string, detail: string) {
   panel.replaceChildren();
   const h = document.createElement("h1");
@@ -36,24 +56,99 @@ function message(heading: string, detail: string) {
   const para = document.createElement("p");
   para.textContent = detail;
   const close = document.createElement("button");
+  close.className = "quiet";
   close.textContent = "Close";
   close.onclick = () => dialog.close();
   panel.append(h, para, close);
   if (!dialog.open) dialog.showModal();
 }
-const fail = (e: unknown) => message("Narra", String(e));
-function label() {
-  title.textContent =
-    (revision !== saved ? "•  " : "") +
-    (path?.split(/[\\/]/).pop() || "Untitled");
-  document.title = title.textContent + " — Narra";
+const fail = (e: unknown) => toast(String(e), true);
+let toastTimer = 0;
+function toast(text: string, error = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle("error", error);
+  toastEl.classList.add("shown");
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove("shown"), error ? 5000 : 2600);
 }
+function confirm(heading: string, detail: string, action: string) {
+  return new Promise<boolean>((resolve) => {
+    panel.replaceChildren();
+    const h = document.createElement("h1");
+    h.id = "heading";
+    h.textContent = heading;
+    const para = document.createElement("p");
+    para.textContent = detail;
+    const row = document.createElement("footer");
+    const cancel = document.createElement("button");
+    cancel.className = "quiet";
+    cancel.textContent = "Cancel";
+    const ok = document.createElement("button");
+    ok.className = "primary";
+    ok.textContent = action;
+    row.append(cancel, ok);
+    panel.append(h, para, row);
+    let answer = false;
+    cancel.onclick = () => dialog.close();
+    ok.onclick = () => {
+      answer = true;
+      dialog.close();
+    };
+    dialog.addEventListener("close", () => resolve(answer), { once: true });
+    if (!dialog.open) dialog.showModal();
+    ok.focus();
+  });
+}
+function label() {
+  const dirty = revision !== saved ? "•  " : "";
+  title.replaceChildren(dirty);
+  let name: string;
+  if (rel) {
+    const parts = split(rel);
+    name = parts.name;
+    if (parts.folder) {
+      const crumb = document.createElement("span");
+      crumb.className = "crumb";
+      crumb.textContent = parts.folder.replaceAll("/", " / ") + " / ";
+      title.append(crumb);
+    }
+  } else name = path?.split(/[\\/]/).pop() || (session.root || session.welcome ? "" : "Untitled");
+  title.append(name);
+  document.title = [dirty + name, session.name, "Narra"].filter(Boolean).join(" — ");
+}
+// ── Resource monitor: Narra's memory and CPU, sampled every 2 s while visible ──
+const usageEl = document.querySelector<HTMLElement>("#usage")!;
+let usageRun = 0;
+const megabytes = (bytes: number) =>
+  bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB";
+function monitor() {
+  const run = ++usageRun;
+  usageEl.hidden = !native || !p.monitor;
+  if (usageEl.hidden || document.hidden) return;
+  api
+    .usage()
+    .then((u) => {
+      if (run !== usageRun) return;
+      usageEl.textContent = `Narra ${megabytes(u.memory)} · CPU ${u.cpu.toFixed(1)}%`;
+      usageEl.title =
+        `Only Narra is counted, never other apps: ${megabytes(u.memory)} across its ${u.processes} processes ` +
+        `(${megabytes(u.coreMemory)} in the core, the rest in its web view), using ${u.cpu.toFixed(1)}% of the CPU.`;
+    })
+    .catch(() => (usageEl.hidden = true))
+    .finally(() => {
+      if (run === usageRun) window.setTimeout(() => run === usageRun && monitor(), 2000);
+    });
+}
+document.addEventListener("visibilitychange", monitor);
 function apply(delta: Partial<Pref>, persist = true) {
-  const previous = p.raw;
-  Object.assign(p, readPreferences({...p,...delta}));
+  const previous = p.raw,
+    fetching = p.previews;
+  Object.assign(p, readPreferences({ ...p, ...delta }));
   appearance(p);
   if (view && previous !== p.raw)
-    view.dispatch({ effects: mode.reconfigure(p.raw ? [] : preview) });
+    view.dispatch({ effects: mode.reconfigure(live()) });
+  if (view && fetching !== p.previews) view.dispatch({ effects: refreshLinks.of(null) });
+  if (usageEl.hidden === p.monitor) monitor();
   if (persist) {
     const value = { ...p };
     prefsQueue = prefsQueue
@@ -64,7 +159,6 @@ function apply(delta: Partial<Pref>, persist = true) {
       .catch(fail);
   }
 }
-type Buffer = { path: string | null; text: string; version:number };
 function save(explicit = false) {
   clearTimeout(timer);
   queue = queue.then(async () => {
@@ -80,20 +174,23 @@ function save(explicit = false) {
     }
     let target = path;
     if (!target) {
-      if (!explicit) return;
+      if (!explicit || session.root) return;
       target = await choosePath({ defaultPath: "Untitled.md" });
       if (!target) return;
     }
     if (revision === saved && path) return;
     const version = revision;
-    const text=view.state.doc.toString();
-    const b = await invoke<Buffer>("save", {
-      text, version:diskVersion,
-      path: target,
-    });
-    if(b.version < diskVersion)return;
-    if(b.text!==text){reload(b);return;}
-    diskVersion=b.version; path = b.path;
+    const text = view.state.doc.toString();
+    // A named buffer saves to the path the backend holds, which follows renames.
+    const b = await invoke<Buffer>("save", { text, version: diskVersion, path: path ? null : target });
+    if (b.version < diskVersion) return;
+    if (b.text !== text) {
+      reload(b);
+      return;
+    }
+    diskVersion = b.version;
+    path = b.path;
+    rel = b.rel;
     saved = version;
     label();
   });
@@ -103,38 +200,40 @@ function save(explicit = false) {
     throw e;
   });
 }
+/** Waits until every edit to the current note is on disk. */
+async function flush() {
+  clearTimeout(timer);
+  if (path && revision !== saved) await save();
+  else await queue;
+}
 function raw() {
   if (dialog.open) dialog.close();
   if (native) invoke("open_config").catch(fail);
-  else
-    message(
-      "Raw configuration",
-      "The desktop app stores preferences in ~/.narra/config.json.",
-    );
+  else message("Raw configuration", "The desktop app stores preferences in ~/.narra/config.json.");
 }
 function preferences() {
   settings(panel, p, apply, raw);
   if (!dialog.open) dialog.showModal();
 }
 async function safeHTML() {
-  const {marked}=await import("marked");
+  const { marked } = await import("marked");
+  const wiki = /!?\[\[([^[\]\n|#]*)(?:#([^[\]\n|]*))?(?:\|([^[\]\n]*))?\]\]/g;
+  const plain = (s: string) => s.replace(wiki, (_m, t: string, h?: string, alias?: string) => alias ?? [t, h].filter(Boolean).join(" › "));
   const token = "NARRAMATH" + crypto.randomUUID().replaceAll("-", "") + "X";
   const ranges = equationRanges(view.state);
   const parts: string[] = [];
   let last = 0;
   ranges.forEach((r, i) => {
-    parts.push(view.state.sliceDoc(last, r.from),token+i+"Z");
+    parts.push(plain(view.state.sliceDoc(last, r.from)), token + i + "Z");
     last = r.to;
   });
-  parts.push(view.state.sliceDoc(last));
+  parts.push(plain(view.state.sliceDoc(last)));
   const doc = new DOMParser().parseFromString(
     marked.parse(parts.join(""), { async: false }) as string,
     "text/html",
   );
   const allowed = new Set(
-    "P H1 H2 H3 H4 H5 H6 UL OL LI STRONG EM PRE CODE BLOCKQUOTE HR BR A TABLE THEAD TBODY TR TD TH".split(
-      " ",
-    ),
+    "P H1 H2 H3 H4 H5 H6 UL OL LI STRONG EM PRE CODE BLOCKQUOTE HR BR A TABLE THEAD TBODY TR TD TH".split(" "),
   );
   for (const el of [...doc.body.querySelectorAll("*")]) {
     if (!allowed.has(el.tagName)) {
@@ -143,8 +242,7 @@ async function safeHTML() {
     }
     const href = el.getAttribute("href");
     for (const a of [...el.attributes]) el.removeAttribute(a.name);
-    if (el.tagName === "A" && href && /^https?:\/\//i.test(href))
-      el.setAttribute("href", href);
+    if (el.tagName === "A" && href && /^https?:\/\//i.test(href)) el.setAttribute("href", href);
   }
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
@@ -153,13 +251,17 @@ async function safeHTML() {
     if (node.parentElement?.closest("code,pre")) continue;
     const frag = document.createDocumentFragment();
     let pos = 0;
-    for (const m of node.data.matchAll(new RegExp(token+"([0-9]+)Z","g"))) {
-      frag.append(node.data.slice(pos,m.index));
-      const span=document.createElement("span");
-      const r=ranges[Number(m[1])], n=r.display?2:1;
-      const latex=view.state.sliceDoc(r.from+n,r.to-n);
-      try {katex.render(latex,span,{displayMode:r.display});}
-      catch {span.textContent=latex;}
+    for (const m of node.data.matchAll(new RegExp(token + "([0-9]+)Z", "g"))) {
+      frag.append(node.data.slice(pos, m.index));
+      const span = document.createElement("span");
+      const r = ranges[Number(m[1])],
+        n = r.display ? 2 : 1;
+      const latex = view.state.sliceDoc(r.from + n, r.to - n);
+      try {
+        katex.render(latex, span, { displayMode: r.display });
+      } catch {
+        span.textContent = latex;
+      }
       frag.append(span);
       pos = m.index! + m[0].length;
     }
@@ -170,25 +272,484 @@ async function safeHTML() {
   }
   return doc.body.innerHTML;
 }
+
+// ── Notes and workspaces ──────────────────────────────────────────────
+
+const focusEditor = () => {
+  if (!blank.hidden) blank.querySelector<HTMLElement>("button")?.focus();
+  else view.focus();
+};
+/** Shows the welcome screen, the "no note open" screen, or the editor (null). */
+function screen(kind: "welcome" | "empty" | null, focus = true) {
+  document.querySelector("main")!.hidden = kind !== null;
+  blank.hidden = kind === null;
+  if (!kind) return;
+  blank.replaceChildren();
+  const inner = document.createElement("div");
+  inner.className = "blank-inner";
+  const choice = (text: string, detail: string, run: () => unknown) => {
+    const b = document.createElement("button");
+    const t = document.createElement("span");
+    t.textContent = text;
+    const d = document.createElement(detail.startsWith("Ctrl") ? "kbd" : "small");
+    d.textContent = detail;
+    b.append(t, d);
+    b.onclick = () => Promise.resolve(run()).catch(fail);
+    return b;
+  };
+  const list = document.createElement("div");
+  list.className = "choices";
+  if (kind === "welcome") {
+    const h = document.createElement("h1");
+    h.className = "brand";
+    h.setAttribute("aria-label", "Narra");
+    h.innerHTML = markSvg + '<span aria-hidden="true">NARRA</span>';
+    const intro = document.createElement("p");
+    intro.textContent = "Notes are plain Markdown files in a folder you choose.";
+    inner.append(h, intro);
+    list.append(choice("Open a folder…", "Ctrl+O", openFolder));
+    if (session.notesHome && !session.recent.includes(session.notesHome))
+      list.append(choice("Create a notes folder", session.notesHome, () => switchTo(null)));
+    for (const dir of session.recent.slice(0, 5))
+      list.append(choice(dir.split(/[\\/]/).pop() || dir, dir, () => switchTo(dir)));
+    list.append(
+      choice("Write without a folder", "Scratchpad", () => {
+        session.welcome = false;
+        screen(null);
+        label();
+        view.focus();
+      }),
+    );
+  } else {
+    const h = document.createElement("p");
+    h.className = "lede";
+    h.textContent = sidebarEmpty() ? "This folder has no notes yet." : "No note open.";
+    inner.append(h);
+    list.append(choice("New note", "Ctrl+N", newNote), choice("Find a note", "Ctrl+O", finder));
+  }
+  inner.append(list);
+  blank.append(inner);
+  // Arrow keys move between the choices.
+  list.onkeydown = (e) => {
+    const all = [...list.querySelectorAll("button")];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus();
+    }
+  };
+  if (focus) list.querySelector("button")?.focus();
+}
+let knownTree: Tree = { dirs: [], notes: [] };
+const sidebarEmpty = () => !knownTree.notes.length;
+function setTree(tree: Tree) {
+  knownTree = tree;
+  sidebar?.setTree(tree);
+  if (!path && session.root && !blank.hidden) screen("empty", false);
+  if (view) {
+    view.dispatch({ effects: refreshLinks.of(null) });
+    loadBacklinks();
+  }
+}
+/** Moves the caret to a line (and optional column span) and centers it. */
+function reveal(line: number, from = 0, to = from) {
+  const doc = view.state.doc;
+  const l = doc.line(Math.min(Math.max(line + 1, 1), doc.lines));
+  const a = Math.min(l.from + from, l.to),
+    b = Math.min(l.from + to, l.to);
+  view.dispatch({ selection: { anchor: a, head: b }, effects: EditorView.scrollIntoView(a, { y: "center" }) });
+  view.focus();
+}
+/** The open note's headings from the syntax tree: level, text and position. */
+function outlineOf() {
+  const out: { level: number; text: string; line: number }[] = [];
+  syntaxTree(view.state).iterate({
+    enter(n) {
+      const m = /^(ATX|Setext)Heading(\d)$/.exec(n.name);
+      if (!m) return;
+      const line = view.state.doc.lineAt(n.from);
+      const text = line.text.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\s+#+\s*$/, "").trim();
+      if (text) out.push({ level: +m[2], text, line: line.number - 1 });
+      return false;
+    },
+  });
+  return out;
+}
+function jumpToHeading(heading: string) {
+  const want = heading.trim().toLowerCase();
+  const found = outlineOf().find((h) => h.text.toLowerCase() === want);
+  if (found) reveal(found.line);
+}
+let backlinkSeq = 0;
+function loadBacklinks() {
+  if (!session.root || !rel) return;
+  const mine = ++backlinkSeq,
+    note = rel;
+  api
+    .backlinks(note)
+    .then((list) => {
+      if (mine === backlinkSeq && note === rel) view.dispatch({ effects: setBacklinks.of(list) });
+    })
+    .catch(() => {});
+}
+/** Follows a wiki link: opens the note it names, creating it next to this one if missing. */
+async function follow(target: string, heading: string | null) {
+  if (!session.root) return toast("Open a folder to follow links between notes");
+  if (!target) return heading && jumpToHeading(heading);
+  const found = resolver(knownTree.notes).resolve(target, rel ?? "");
+  if (found) await openNote(found);
+  else {
+    const name = target.includes("/") || !rel ? target : split(rel).folder ? split(rel).folder + "/" + target : target;
+    await createNamed(name);
+  }
+  if (heading) jumpToHeading(heading);
+}
+const linkHost: LinkHost = {
+  notes: () => knownTree.notes,
+  current: () => rel,
+  follow,
+  headings: (note) => (session.root ? api.headings(note) : Promise.resolve([])),
+  open: (note, line) => openNote(note).then(() => reveal(line)),
+};
+const linkView = linkPreview(linkHost);
+const dirname = (file: string) => file.replace(/[\\/][^\\/]*$/, "");
+const mediaHost: MediaHost = {
+  previews: () => p.previews,
+  noteDir: () => (path ? dirname(path) : null),
+  preview: (url) => api.linkPreview(url),
+  cachedImage: (url) => api.cachedImage(url),
+  openUrl: (url) => api.openUrl(url).catch(fail),
+  openRelative: (target) => {
+    const [file, heading] = target.split("#");
+    if (!session.root || !/\.(md|markdown)$/i.test(file)) return toast("Only links to notes open inside Narra");
+    const parts = rel ? split(rel).folder.split("/").filter(Boolean) : [];
+    for (const part of file.split("/")) {
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    }
+    return openNote(parts.join("/")).then(() => heading && jumpToHeading(heading)).catch(fail);
+  },
+  saveImage: (file) => api.saveAttachment(file),
+  linkFor: (note) => resolver(knownTree.notes).text(note, rel ?? ""),
+  fail,
+};
+const mediaView = mediaPreview(mediaHost);
+const live = () => (p.raw ? [] : [preview, linkView, mediaView]);
+const extensions = () => [
+  history(),
+  // GitHub-flavored Markdown: autolinked URLs, ~~strikethrough~~, tables and task lists.
+  markdown({ base: markdownLanguage }),
+  engine(() => p.expand),
+  mode.of(live()),
+  links(linkHost),
+  media(mediaHost),
+  drawSelection(),
+  EditorView.lineWrapping,
+  placeholder("Start writing…"),
+  keymap.of([...historyKeymap, ...defaultKeymap]),
+  EditorView.contentAttributes.of({ "aria-label": "Markdown document", spellcheck: "true" }),
+  EditorView.updateListener.of((u) => {
+    if (u.docChanged && !external) {
+      revision++;
+      label();
+      if (p.fade) document.body.classList.add("writing");
+      if (path) {
+        clearTimeout(timer);
+        timer = window.setTimeout(() => save().catch(() => {}), p.delay);
+      }
+    }
+    if ((u.docChanged || u.selectionSet) && p.typewriter && !external)
+      view.requestMeasure({
+        key: "center-caret",
+        read: (v) => {
+          const caret = v.coordsAtPos(v.state.selection.main.head);
+          const rect = v.scrollDOM.getBoundingClientRect();
+          return caret ? v.scrollDOM.scrollTop + (caret.top + caret.bottom - rect.top - rect.bottom) / 2 : null;
+        },
+        write: (top, v) => {
+          if (top !== null)
+            v.scrollDOM.scrollTo({
+              top,
+              behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+            });
+        },
+      });
+  }),
+];
+const makeState = (text: string) => EditorState.create({ doc: text, extensions: extensions() });
+
+/** Puts a buffer from the backend into the editor, reusing its cached state when unchanged. */
+function show(b: Buffer) {
+  path = b.path;
+  rel = b.rel;
+  diskVersion = b.version;
+  revision = saved = 0;
+  const cached = rel ? states.get(rel) : undefined;
+  if (rel) states.delete(rel);
+  external = true;
+  try {
+    view.setState(cached && cached.state.doc.toString() === b.text ? cached.state : makeState(b.text));
+    view.dispatch({ effects: mode.reconfigure(live()) });
+  } finally {
+    external = false;
+  }
+  requestAnimationFrame(() => (view.scrollDOM.scrollTop = cached?.scroll ?? 0));
+  screen(path || !session.root ? null : "empty");
+  label();
+  sidebar?.mark();
+  if (session.root && rel) memory(session.root).set({ last: rel });
+  loadBacklinks();
+}
+/** Swaps the window's note in place. `how` decides what happens to back/forward history. */
+async function openNote(target: string | null, how: "push" | "back" | "ahead" | "replace" = "push") {
+  if (!session.root) return;
+  if (target !== null && target === rel) return focusEditor();
+  await flush();
+  const b = await api.openNote(target);
+  if (rel) {
+    if (how !== "replace") {
+      (how === "back" ? ahead : back).push(rel);
+      if (how === "push") ahead.length = 0;
+      if (back.length > 100) back.shift();
+    }
+    states.set(rel, { state: view.state, scroll: view.scrollDOM.scrollTop });
+    while (states.size > 40) states.delete(states.keys().next().value!);
+  }
+  show(b);
+  focusEditor();
+}
+async function travel(direction: "back" | "ahead") {
+  const stack = direction === "back" ? back : ahead;
+  while (stack.length) {
+    const target = stack.pop()!;
+    if (!knownTree.notes.includes(target)) continue; // skip notes deleted since
+    return openNote(target, direction);
+  }
+}
+/** Rewrites remembered paths after a note or folder moves. */
+function moved(from: string, to: string) {
+  const map = (x: string) => (x === from ? to : x.startsWith(from + "/") ? to + x.slice(from.length) : x);
+  for (const stack of [back, ahead]) stack.splice(0, stack.length, ...stack.map(map));
+  for (const [key, value] of [...states]) {
+    const next = map(key);
+    if (next !== key) {
+      states.delete(key);
+      states.set(next, value);
+    }
+  }
+  if (rel) rel = map(rel);
+  label();
+  if (session.root && rel) memory(session.root).set({ last: rel });
+}
+/** Forgets a deleted note or folder and leaves it if it was open. */
+function removed(gone: string) {
+  const hit = (x: string) => x === gone || x.startsWith(gone + "/");
+  for (const stack of [back, ahead]) stack.splice(0, stack.length, ...stack.filter((x) => !hit(x)));
+  for (const key of [...states.keys()]) if (hit(key)) states.delete(key);
+  if (rel && hit(rel)) {
+    clearTimeout(timer);
+    saved = revision; // nothing left to save; never recreate the deleted file
+    rel = path = null;
+    const previous = back.pop() ?? null;
+    openNote(previous, "replace").catch(fail);
+  }
+}
+function newNote() {
+  if (!sidebar) return openFolder();
+  sidebar.create("note", rel ? split(rel).folder : "");
+}
+async function createNamed(name: string) {
+  const want = name.trim().replace(/^\/+|\/+$/g, "");
+  if (!want) return;
+  try {
+    const r = await api.createNote(want);
+    setTree(r.tree);
+    await openNote(r.rel);
+  } catch (e) {
+    if (!/already exists/.test(String(e))) throw e;
+    await openNote(/\.(md|markdown)$/i.test(want) ? want : want + ".md");
+  }
+}
+function ago(ms: number) {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  if (s < 86400 * 7) return Math.floor(s / 86400) + " d ago";
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+function search() {
+  if (!session.root) return folders();
+  const selected = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
+  choose({
+    title: "Search notes",
+    placeholder: "Search every note…",
+    empty: "Type to search the text of every note. Use \"quotes\" for exact phrases.",
+    initial: selected.includes("\n") ? "" : selected,
+    onError: fail,
+    source: async (q) => {
+      if (q.trim().length < 2) return [];
+      const found = await api.search(q);
+      return found.map((f) => {
+        const { folder, name } = split(f.path);
+        const marks = f.ranges.flatMap(([a, z]) => Array.from({ length: z - a }, (_, i) => a + i));
+        return {
+          label: f.text,
+          marks,
+          detail: (folder ? folder.replaceAll("/", " / ") + " / " : "") + name + " · line " + (f.line + 1),
+          run: async () => {
+            await openNote(f.path);
+            // Select the first match on that line.
+            const lineText = view.state.doc.line(Math.min(f.line + 1, view.state.doc.lines)).text;
+            const term = f.ranges.length ? f.text.slice(f.ranges[0][0], f.ranges[0][1]) : "";
+            const at = term ? lineText.toLowerCase().indexOf(term.toLowerCase()) : -1;
+            reveal(f.line, Math.max(at, 0), at >= 0 ? at + term.length : 0);
+          },
+        };
+      });
+    },
+  });
+}
+/**
+ * Scores how well `query` matches `text`: contiguous matches beat scattered ones, and
+ * earlier or word-start matches beat later ones. Returns -1 when it doesn't match.
+ */
+function score(query: string, text: string) {
+  const q = query.trim().toLowerCase(),
+    t = text.toLowerCase();
+  if (!q) return 0;
+  const at = t.indexOf(q);
+  if (at >= 0) return 2000 - at + (at === 0 || /[\s:/(–-]/.test(t[at - 1]) ? 500 : 0);
+  let offset = 0,
+    gaps = 0;
+  for (const ch of q) {
+    const i = t.indexOf(ch, offset);
+    if (i < 0) return -1;
+    if (offset && i > offset) gaps += i - offset;
+    offset = i + 1;
+  }
+  return 1000 - gaps;
+}
+/** Keeps the items matching `query`, best first; ties keep their original order. */
+function ranked<T>(items: T[], query: string, text: (item: T) => string) {
+  return items
+    .map((item, i) => ({ item, i, s: score(query, text(item)) }))
+    .filter((x) => x.s >= 0)
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.item);
+}
+function outline() {
+  const headings = outlineOf();
+  choose({
+    title: "Outline",
+    placeholder: "Jump to a heading…",
+    empty: headings.length ? "No matching heading" : "This note has no headings yet",
+    onError: fail,
+    source: (q) =>
+      ranked(headings, q, (h) => h.text).map((h) => ({
+          label: "\u2003".repeat(Math.max(0, h.level - 1)) + h.text,
+          hint: "H" + h.level,
+          run: () => reveal(h.line),
+        })),
+  });
+}
+function finder() {
+  if (!session.root) return folders();
+  choose({
+    title: "Open note",
+    placeholder: "Find or create a note…",
+    empty: "No notes yet. Type a name to create one.",
+    onError: fail,
+    alternate: createNamed,
+    source: async (q) => {
+      const hits = await api.find(q);
+      const query = q.trim();
+      const rows: Row[] = hits
+        // With nothing typed this lists recent notes, so Enter returns to the previous one.
+        .filter((h) => query || h.path !== rel)
+        .map((h) => {
+          const { folder, name } = split(h.path);
+          const offset = folder ? folder.length + 1 : 0;
+          return {
+            label: name,
+            detail: folder,
+            marks: h.indices.filter((i) => i >= offset).map((i) => i - offset),
+            detailMarks: h.indices.filter((i) => i < folder.length),
+            hint: query ? undefined : ago(h.mtime),
+            run: () => openNote(h.path),
+          };
+        });
+      const want = query.replace(/\.(md|markdown)$/i, "").replace(/^\/+|\/+$/g, "");
+      const exact = hits.some((h) => h.path.replace(/\.(md|markdown)$/i, "").toLowerCase() === want.toLowerCase());
+      if (want && !exact)
+        rows.push({ label: `Create “${want}”`, hint: "Shift+Enter", run: () => createNamed(want) });
+      return rows;
+    },
+  });
+}
+async function switchTo(folder: string | null) {
+  const here = !session.root && !path && view.state.doc.length === 0;
+  if (await api.openWorkspace(folder, here)) location.reload();
+}
+async function openFolder() {
+  const folder = await chooseFolder({ directory: true, title: "Open a folder of notes" });
+  if (typeof folder === "string") await switchTo(folder);
+}
+function folders() {
+  choose({
+    title: "Open a folder",
+    placeholder: "Choose a workspace…",
+    onError: fail,
+    source: (q) =>
+      [
+        { label: "Open a folder…", detail: "Browse for any folder", run: openFolder },
+        ...session.recent.map((dir) => ({
+          label: dir.split(/[\\/]/).pop() || dir,
+          detail: dir,
+          run: () => switchTo(dir),
+        })),
+      ].filter((r) => (r.label + " " + r.detail).toLowerCase().includes(q.trim().toLowerCase())),
+  });
+}
+
+// ── Commands and palettes ─────────────────────────────────────────────
+
 const zoom = (n: number) => apply({ size: Math.max(12, Math.min(32, n)) });
+const shortcuts: Record<string, string> = {
+  "File: Save": "Ctrl+S",
+  "File: Open Note…": "Ctrl+O",
+  "File: New Note": "Ctrl+N",
+  "File: Rename Note": "F2",
+  "Settings: Open Preferences": "Ctrl+,",
+  "View: Toggle Sidebar": "Ctrl+\\",
+  "View: Focus Sidebar": "Ctrl+Shift+E",
+  "View: Zoom In": "Ctrl+=",
+  "View: Zoom Out": "Ctrl+-",
+  "View: Reset Zoom": "Ctrl+0",
+  "Go: Back": "Alt+←",
+  "Go: Forward": "Alt+→",
+  "Math: Symbol Dictionary": "Ctrl+M",
+  "Go: Search All Notes": "Ctrl+Shift+F",
+  "Go: Outline": "Ctrl+Shift+O",
+  "Go: Follow Link Under Cursor": "Alt+Enter",
+};
 Object.assign(actions, {
   "Settings: Open Preferences": preferences,
   "Settings: Edit Raw config.json": raw,
   "View: Toggle Dark / Light Mode": () =>
-    apply({
-      theme: ["True Dark", "Nordic Slate"].includes(p.theme)
-        ? "Warm Paper"
-        : "True Dark",
-    }),
+    apply({ theme: ["True Dark", "Nordic Slate"].includes(p.theme) ? "Warm Paper" : "True Dark" }),
   "View: Toggle Live Preview / Raw Source Mode": () => apply({ raw: !p.raw }),
   "View: Toggle Typewriter Scroll": () => apply({ typewriter: !p.typewriter }),
+  "View: Toggle Memory and CPU Monitor": () => apply({ monitor: !p.monitor }),
   "Math: Toggle Live Keyword Auto-Expand": () => apply({ expand: !p.expand }),
+  "Math: Symbol Dictionary": () => dictionary(),
+  "Go: Outline": () => outline(),
   "View: Zoom In": () => zoom(p.size + 1),
   "View: Zoom Out": () => zoom(p.size - 1),
   "View: Reset Zoom": () => zoom(defaults.size),
   "File: Save": () => save(true),
-  "File: Copy as Clean Markdown": () =>
-    navigator.clipboard.writeText(view.state.doc.toString()),
+  "File: Open Folder…": openFolder,
+  "File: Copy as Clean Markdown": () => navigator.clipboard.writeText(view.state.doc.toString()),
   "File: Copy as HTML": async () => navigator.clipboard.writeText(await safeHTML()),
   "File: Export to PDF": async () => {
     document.querySelector("#print")!.innerHTML = await safeHTML();
@@ -198,241 +759,181 @@ Object.assign(actions, {
     const t = view.state.doc.toString();
     message(
       "Document count",
-      (t.trim().match(/\S+/g)?.length ?? 0) +
-        " words · " +
-        [...t].length +
-        " characters",
+      (t.trim().match(/\S+/g)?.length ?? 0) + " words · " + [...t].length + " characters",
     );
   },
 });
+function workspaceActions() {
+  Object.assign(actions, {
+    "File: Open Note…": finder,
+    "File: New Note": newNote,
+    "File: New Folder": () => sidebar!.create("folder", rel ? split(rel).folder : ""),
+    "File: Rename Note": () => rel && sidebar!.rename(rel),
+    [`File: Move Note to ${trashName}`]: () => rel && sidebar!.remove(rel),
+    "File: Show Note in File Manager": () => api.reveal(rel),
+    "View: Toggle Sidebar": () => sidebar!.toggle(),
+    "View: Focus Sidebar": () => sidebar!.focus(),
+    "Go: Back": () => travel("back"),
+    "Go: Forward": () => travel("ahead"),
+    "Go: Search All Notes": search,
+  });
+}
 for (const [name, template] of Object.entries(structures))
   actions[name] = () => {
     const wrap =
-      !name.startsWith("Format:") &&
-      !template.startsWith("$") &&
-      !inMath(view.state, view.state.selection.main.head);
+      !name.startsWith("Format:") && !template.startsWith("$") && !inMath(view.state, view.state.selection.main.head);
     insertTemplate(view, wrap ? "$" + template + "$" : template);
   };
-const recent: string[] = JSON.parse(
-  localStorage.getItem("narra.recent") || "[]",
-);
-function palette(dictionary: boolean) {
-  panel.innerHTML =
-    '<div class="cap"><h1 id="heading"></h1><kbd>Esc</kbd></div><input id="search" type="search" autocomplete="off"><div class="results" role="listbox"></div>';
-  panel.querySelector("h1")!.textContent = dictionary
-    ? "Symbol dictionary"
-    : "Command palette";
-  const input = panel.querySelector("input")!,
-    list = panel.querySelector<HTMLElement>(".results")!;
-  input.placeholder = dictionary
-    ? "Find a symbol, category, or LaTeX…"
-    : "Find a command…";
-  input.setAttribute("aria-label", input.placeholder);
-  list.id="palette-options";
-  input.setAttribute("role","combobox");
-  input.setAttribute("aria-autocomplete","list");
-  input.setAttribute("aria-controls",list.id);
-  input.setAttribute("aria-expanded","true");
-  let index = 0;
-  function draw() {
-    index = 0;
-    list.replaceChildren();
-    const q = input.value.toLowerCase();
-    const rows = dictionary
-      ? symbols.map((s) => ({
-          name: s.name,
-          meta: s.category,
-          code: s.code,
-          terms: [...s.aliases, s.code, s.category].join(" "),
-        }))
-      : Object.keys(actions)
-          .sort(
-            (a, b) =>
-              (recent.includes(b) ? 100 - recent.indexOf(b) : 0) -
-              (recent.includes(a) ? 100 - recent.indexOf(a) : 0),
-          )
-          .map((name) => ({ name, meta: "", code: "", terms: "" }));
-    for (const row of rows) {
-      const hay = (row.name + " " + row.terms).toLowerCase();
-      if (dictionary && !q.trim().split(/\s+/).every(term=>hay.includes(term))) continue;
-      let offset = 0;
-      if (
-        ![...q].every((ch) => {
-          const i = hay.indexOf(ch, offset);
-          offset = i + 1;
-          return i >= 0;
-        })
-      )
-        continue;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.tabIndex = -1;
-      btn.setAttribute("role", "option");
-      btn.id="choice-"+list.children.length;
-      if (dictionary) {
-        const glyph = document.createElement("i");
-        katex.render(row.code, glyph, { throwOnError: false });
-        btn.append(glyph);
-      }
-      const name = document.createElement("span");
-      name.textContent = row.name;
-      btn.append(name);
-      if (dictionary) {
-        const small = document.createElement("small");
-        small.textContent = row.meta;
-        name.append(small);
-        const code = document.createElement("code");
-        code.textContent = row.code;
-        btn.append(code);
-      }
-      btn.onclick = () => {
-        dialog.close();
-        view.focus();
-        if (dictionary) {
-          const code = inMath(view.state, view.state.selection.main.from)
-            ? row.code + " "
-            : "$" + row.code + "$";
-          view.dispatch(view.state.replaceSelection(code));
-        } else {
-          if (recent.includes(row.name))
-            recent.splice(recent.indexOf(row.name), 1);
-          recent.unshift(row.name);
-          localStorage.setItem(
-            "narra.recent",
-            JSON.stringify(recent.slice(0, 30)),
-          );
-          Promise.resolve(actions[row.name]()).catch(fail);
-        }
-      };
-      list.append(btn);
-    }
-    if (!list.children.length) list.textContent = "No matches";
-    highlight();
-  }
-  function highlight() {
-    input.setAttribute("aria-activedescendant",list.children[index]?.id??"");
-    [...list.querySelectorAll("button")].forEach((b, i) =>
-      b.setAttribute("aria-selected", String(i === index)),
-    );
-    list.children[index]?.scrollIntoView({ block: "nearest" });
-  }
-  input.oninput = draw;
-  input.onkeydown = (e) => {
-    if (["ArrowUp", "ArrowDown", "Enter"].includes(e.key)) {
-      e.preventDefault();
-      if (e.key === "Enter") (list.children[index] as HTMLElement)?.click();
-      else {
-        index = Math.max(
-          0,
-          Math.min(
-            list.children.length - 1,
-            index + (e.key === "ArrowDown" ? 1 : -1),
-          ),
-        );
-        highlight();
-      }
-    }
-  };
-  if (!dialog.open) dialog.showModal();
-  draw();
-  input.focus();
-}
-function reload(buffer:Buffer) {
-  if(buffer.version<=diskVersion)return;
-  diskVersion=buffer.version;
-  clearTimeout(timer);
-  external=true;
-  const scroll=view.scrollDOM.scrollTop;
-  try {
-    const length=EditorState.create({doc:buffer.text}).doc.length;
-    view.dispatch({changes:{from:0,to:view.state.doc.length,insert:buffer.text},selection:{anchor:Math.min(view.state.selection.main.head,length)},annotations:Transaction.addToHistory.of(false)});
-    saved=++revision;
-    label();
-    requestAnimationFrame(()=>view.scrollDOM.scrollTop=scroll);
-  }finally{external=false}
-}
-async function start() {
-  let b: Buffer = { path: null, text: "", version:0 };
-  if (native) {
-    [b, p] = await Promise.all([
-      invoke<Buffer>("buffer"),
-      invoke<Partial<Pref>>("config").then(readPreferences).catch(()=>({...defaults})),
-    ]);
-  } else
-    Object.assign(
-      p,
-      JSON.parse(localStorage.getItem("narra.settings") || "{}"),
-    );
-  path = b.path;
-  diskVersion=b.version;
-  label();
-  appearance(p);
-  view = new EditorView({
-    parent: document.querySelector("main")!,
-    state: EditorState.create({
-      doc: b.text,
-      extensions: [
-        history(),
-        markdown(),
-        engine(() => p.expand),
-        mode.of(p.raw ? [] : preview),
-        drawSelection(),
-        EditorView.lineWrapping,
-        keymap.of([...historyKeymap, ...defaultKeymap]),
-        EditorView.contentAttributes.of({
-          "aria-label": "Markdown document",
-          spellcheck: "true",
-        }),
-        EditorView.updateListener.of((u) => {
-          if (u.docChanged && !external) {
-            revision++;
-            label();
-            if (p.fade) document.body.classList.add("writing");
-            if (path) {
-              clearTimeout(timer);
-              timer = window.setTimeout(() => save().catch(() => {}), p.delay);
-            }
-          }
-          if ((u.docChanged || u.selectionSet) && p.typewriter && !external)
-            view.requestMeasure({
-              key: "center-caret",
-              read: v => {
-                const caret=v.coordsAtPos(v.state.selection.main.head);
-                const rect=v.scrollDOM.getBoundingClientRect();
-                return caret ? v.scrollDOM.scrollTop+(caret.top+caret.bottom-rect.top-rect.bottom)/2 : null;
-              },
-              write: (top,v) => {
-                if(top!==null)v.scrollDOM.scrollTo({top,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
-              }
-            });
-        }),
-      ],
-    }),
+const recent: string[] = JSON.parse(localStorage.getItem("narra.recent") || "[]");
+function commands() {
+  choose({
+    title: "Command palette",
+    placeholder: "Find a command…",
+    onError: fail,
+    source: (q) => {
+      const used = (name: string) => (recent.includes(name) ? 100 - recent.indexOf(name) : 0);
+      const byUse = Object.keys(actions).sort((a, b) => used(b) - used(a));
+      // Match on the name without its "Category:" prefix too, so "sidebar" finds "View: Toggle Sidebar".
+      return ranked(byUse, q, (name) => name.replace(/^[^:]+:\s*/, "") + " " + name).map((name) => ({
+          label: name,
+          hint: shortcuts[name],
+          run: () => {
+            if (recent.includes(name)) recent.splice(recent.indexOf(name), 1);
+            recent.unshift(name);
+            localStorage.setItem("narra.recent", JSON.stringify(recent.slice(0, 30)));
+            return actions[name]();
+          },
+        }));
+    },
   });
-  view.focus();
-  let scrollTimer=0;
-  view.scrollDOM.addEventListener("scroll",()=>{
-    view.scrollDOM.classList.add("scrolling");
-    clearTimeout(scrollTimer);
-    scrollTimer=window.setTimeout(()=>view.scrollDOM.classList.remove("scrolling"),500);
-  },{passive:true});
+}
+function dictionary() {
+  choose({
+    title: "Symbol dictionary",
+    placeholder: "Find a symbol, category, or LaTeX…",
+    onError: fail,
+    source: (q) => {
+      const query = q.toLowerCase();
+      return symbols
+        .filter((s) => {
+          const hay = [s.name, ...s.aliases, s.code, s.category].join(" ").toLowerCase();
+          let offset = 0;
+          return (
+            query.trim().split(/\s+/).every((term) => hay.includes(term)) &&
+            [...query].every((ch) => (offset = hay.indexOf(ch, offset) + 1) > 0)
+          );
+        })
+        .map((s) => ({
+          label: s.name,
+          detail: s.category,
+          glyph: s.code,
+          code: s.code,
+          run: () => {
+            view.focus();
+            const code = inMath(view.state, view.state.selection.main.from) ? s.code + " " : "$" + s.code + "$";
+            view.dispatch(view.state.replaceSelection(code));
+          },
+        }));
+    },
+  });
+}
+function reload(buffer: Buffer) {
+  if (buffer.version <= diskVersion) return;
+  diskVersion = buffer.version;
+  clearTimeout(timer);
+  external = true;
+  const scroll = view.scrollDOM.scrollTop;
+  try {
+    const length = EditorState.create({ doc: buffer.text }).doc.length;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: buffer.text },
+      selection: { anchor: Math.min(view.state.selection.main.head, length) },
+      annotations: Transaction.addToHistory.of(false),
+    });
+    saved = ++revision;
+    label();
+    requestAnimationFrame(() => (view.scrollDOM.scrollTop = scroll));
+  } finally {
+    external = false;
+  }
+}
+
+async function start() {
+  let b: Buffer = { path: null, text: "", version: 0, rel: null };
+  if (native) {
+    [b, p, session] = await Promise.all([
+      api.buffer(),
+      invoke<Partial<Pref>>("config").then(readPreferences).catch(() => ({ ...defaults })),
+      api.session(),
+    ]);
+  } else Object.assign(p, JSON.parse(localStorage.getItem("narra.settings") || "{}"));
+  path = b.path;
+  rel = b.rel;
+  diskVersion = b.version;
+  appearance(p);
+  monitor();
+  view = new EditorView({ parent: document.querySelector("main")!, state: makeState(b.text) });
+  label();
+  if (session.root) {
+    workspaceActions();
+    document.body.classList.add("workspace");
+    sidebar = new Sidebar(document.querySelector("#sidebar")!, session.name ?? "Notes", session.root, {
+      open: (target) => openNote(target),
+      current: () => rel,
+      flush,
+      moved,
+      removed,
+      confirm,
+      fail,
+      focusEditor,
+      toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
+      notify: (text) => toast(text),
+    });
+    sideToggle.hidden = false;
+    sideToggle.onclick = () => sidebar!.toggle();
+    setTree(await api.tree());
+    const last = memory(session.root).get().last;
+    const first =
+      last && knownTree.notes.includes(last) ? last : ((await api.find(""))[0]?.path ?? null);
+    if (first) await openNote(first, "replace").catch(fail);
+    else screen("empty");
+  } else if (session.welcome) screen("welcome");
+  else view.focus();
+  let scrollTimer = 0;
+  view.scrollDOM.addEventListener(
+    "scroll",
+    () => {
+      view.scrollDOM.classList.add("scrolling");
+      clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(() => view.scrollDOM.classList.remove("scrolling"), 500);
+    },
+    { passive: true },
+  );
   if (native) {
     const win = getCurrentWindow();
     const nav = document.querySelector("nav")!;
-    for (const [label, icon, fn] of [
+    for (const [name, icon, fn] of [
       ["Minimize", "M2 8h10", () => win.minimize()],
       ["Maximize", "M2 2h10v10H2z", () => win.toggleMaximize()],
       ["Close", "M2 2l10 10M12 2L2 12", () => win.close()],
     ] as const) {
       const btn = document.createElement("button");
-      btn.setAttribute("aria-label", label);
+      btn.setAttribute("aria-label", name);
       btn.innerHTML = '<svg viewBox="0 0 14 14"><path d="' + icon + '"/></svg>';
       btn.onclick = fn;
       nav.append(btn);
     }
     await listen<Partial<Pref>>("preferences", (e) => apply(e.payload, false));
-    await listen<Buffer>("disk-change", e=>reload(e.payload));
-    reload(await invoke<Buffer>("buffer"));
+    await listen<Buffer>("disk-change", (e) => reload(e.payload));
+    await listen<Tree>("tree-changed", (e) => setTree(e.payload));
+    await listen<string>("open-note", (e) => openNote(e.payload).catch(fail));
+    await listen<Buffer>("moved", (e) => {
+      path = e.payload.path;
+      rel = e.payload.rel;
+      label();
+      sidebar?.mark();
+    });
+    if (!session.root) reload(await api.buffer());
     await win.onCloseRequested(async (e) => {
       if (path && revision !== saved) {
         e.preventDefault();
@@ -445,34 +946,68 @@ async function start() {
   }
 }
 dialog.onclose = () => {
-  if (!dialog.open) view?.focus();
+  // Closing restores focus to where it was; only fall back to the editor when nothing has it,
+  // so commands that focus something else (like an inline rename) keep it.
+  if (view && (document.activeElement === document.body || !document.activeElement)) focusEditor();
 };
+const holdMod = (e: KeyboardEvent | MouseEvent) => document.body.classList.toggle("mod", e.ctrlKey || e.metaKey);
+window.addEventListener("keydown", holdMod);
+window.addEventListener("keyup", holdMod);
+window.addEventListener("blur", () => document.body.classList.remove("mod"));
+window.addEventListener("focus", () => loadBacklinks());
 window.addEventListener("mousemove", (e) => {
   if (e.clientY < 55) document.body.classList.remove("writing");
+});
+// Mouse back and forward buttons walk note history.
+window.addEventListener("mouseup", (e) => {
+  if (!session.root || (e.button !== 3 && e.button !== 4)) return;
+  e.preventDefault();
+  travel(e.button === 3 ? "back" : "ahead").catch(fail);
 });
 window.addEventListener(
   "keydown",
   (e) => {
     if (e.key === "Alt") document.body.classList.remove("writing");
-    if (!view || !(e.ctrlKey || e.metaKey)) return;
+    if (!view) return;
+    const key =
+      (e.ctrlKey || e.metaKey ? "Ctrl+" : "") +
+      (e.shiftKey ? "Shift+" : "") +
+      (e.altKey ? "Alt+" : "") +
+      (e.code === "Backslash" ? "\\" : e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    const ws = session.root !== null;
     const keys: Record<string, () => unknown> = {
-      p: () => palette(false),
-      o: () => palette(true),
-      ",": preferences,
-      s: () => save(true),
-      "=": () => zoom(p.size + 1),
-      "+": () => zoom(p.size + 1),
-      "-": () => zoom(p.size - 1),
-      "0": () => zoom(defaults.size),
+      "Ctrl+p": commands,
+      "Ctrl+o": finder,
+      "Ctrl+m": dictionary,
+      "Ctrl+Shift+o": outline,
+      "Ctrl+,": preferences,
+      "Ctrl+s": () => save(true),
+      "Ctrl+=": () => zoom(p.size + 1),
+      "Ctrl++": () => zoom(p.size + 1),
+      "Ctrl+Shift++": () => zoom(p.size + 1),
+      "Ctrl+-": () => zoom(p.size - 1),
+      "Ctrl+0": () => zoom(defaults.size),
     };
-    const fn = keys[e.key.toLowerCase()];
-    if (fn) {
-      e.preventDefault();
-      Promise.resolve(fn()).catch(fail);
-    }
+    if (ws)
+      Object.assign(keys, {
+        "Ctrl+n": newNote,
+        "Ctrl+\\": () => sidebar!.toggle(),
+        "Ctrl+Shift+e": () => sidebar!.focus(),
+        "Ctrl+Shift+f": search,
+        "Alt+ArrowLeft": () => travel("back"),
+        "Alt+ArrowRight": () => travel("ahead"),
+      });
+    // F2 renames the open note from the editor; the sidebar handles F2 for its own rows.
+    if (ws && rel && !sidebar!.contains(document.activeElement)) keys.F2 = () => sidebar!.rename(rel!);
+    const fn = keys[key];
+    if (!fn) return;
+    // Capture phase: stop CodeMirror from also acting (it binds Ctrl+M and Alt+Arrows).
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenu();
+    if (dialog.open) dialog.close();
+    Promise.resolve(fn()).catch(fail);
   },
   true,
 );
 start().catch(fail);
-
-

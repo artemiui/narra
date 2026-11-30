@@ -10,7 +10,7 @@ export const defaults = {
   body: "Georgia",
   mono: "Consolas",
   size: 19,
-  height: 1.65,
+  height: 1.35,
   width: 740,
   scale: 1,
   bg: "#faf8f5",
@@ -23,6 +23,8 @@ export const defaults = {
   typewriter: false,
   expand: true,
   delay: 300,
+  previews: true,
+  monitor: true,
 };
 export type Pref = typeof defaults;
 export function readPreferences(input:unknown):Pref {
@@ -30,7 +32,7 @@ export function readPreferences(input:unknown):Pref {
   if(!input||typeof input!=="object")return result;
   const values=input as Record<string,unknown>;
   for(const k of ["size","height","width","scale","delay"] as const){
-    const bounds={size:[12,32],height:[1.2,2.2],width:[540,1100],scale:[.85,1.35],delay:[100,2000]};
+    const bounds={size:[12,32],height:[1,2.2],width:[540,1100],scale:[.85,1.35],delay:[100,2000]};
     const value=values[k];
     if(typeof value==="number"&&Number.isFinite(value))result[k]=Math.max(bounds[k][0],Math.min(bounds[k][1],value));
   }
@@ -38,7 +40,7 @@ export function readPreferences(input:unknown):Pref {
     const v=values[k];if(typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v))result[k]=v;
   }
   for(const k of ["body","mono"] as const){const v=values[k];if(typeof v==="string")result[k]=v}
-  for(const k of ["raw","fade","expand","typewriter"] as const){const v=values[k];if(typeof v==="boolean")result[k]=v}
+  for(const k of ["raw","fade","expand","typewriter","previews","monitor"] as const){const v=values[k];if(typeof v==="boolean")result[k]=v}
   for(const [k,allowed] of Object.entries({theme:[...Object.keys(themes),"Custom"],caret:["Bar","Block","Underline"],blink:["Smooth","Standard","Solid"]}) as [("theme"|"caret"|"blink"),string[]][]){
     const v=values[k];if(typeof v==="string"&&allowed.includes(v))result[k]=v;
   }
@@ -158,7 +160,7 @@ export function settings(
       .then((names) => names.forEach((name) => fonts.append(new Option(name))))
       .catch(console.error);
   field("size", "Text size", [12, 32, 1]);
-  field("height", "Line height", [1.2, 2.2, 0.05]);
+  field("height", "Line spacing", [1, 2.2, 0.05]);
   field("width", "Column width", [540, 1100, 10]);
   field("scale", "Math scale", [0.85, 1.35, 0.05]);
   title("Writing");
@@ -169,6 +171,10 @@ export function settings(
   field("raw", "Raw source mode");
   field("expand", "Expand math keywords");
   field("delay", "Autosave delay (ms)", [100, 2000, 50]);
+  title("Links");
+  field("previews", "Show link previews and web images");
+  title("App");
+  field("monitor", "Show memory and CPU use");
   panel.querySelector<HTMLButtonElement>("#raw")!.onclick = raw;
   panel.querySelector<HTMLButtonElement>("#reset")!.onclick = () => {
     apply(defaults);

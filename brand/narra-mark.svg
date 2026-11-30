@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 4 22 23" shape-rendering="crispEdges">
+  <title>Narra</title>
+  <!-- The seed alone, in the current text color, for use on any background. -->
+  <path fill="currentColor" d="M17 5h3v1h-3zM7 6h4v1h-4zM15 6h5v1h-5zM7 7h5v1h-5zM15 7h4v1h-4zM6 8h7v1h-7zM14 8h4v1h-4zM9 9h8v1h-8zM11 10h3v1h-3zM12 11h2v1h-2zM12 12h2v1h-2zM12 13h2v1h-2zM11 14h10v1h-10zM9 15h14v1h-14zM7 16h18v1h-18zM6 17h20v1h-20zM6 18h20v1h-20zM6 19h11v1h-11zM20 19h2v1h-2zM25 19h1v1h-1zM6 20h20v1h-20zM6 21h20v1h-20zM6 22h20v1h-20zM7 23h18v1h-18zM9 24h14v1h-14zM11 25h10v1h-10z"/>
+</svg>
