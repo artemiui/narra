@@ -147,13 +147,20 @@ fn open(app: &AppHandle, req: Request) -> Result<()> {
         },
     );
     drop(docs);
-    if let Err(e) = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
         .title("Narra")
         .inner_size(1000., 760.)
         .min_inner_size(420., 320.)
-        .decorations(false)
-        .build()
-    {
+        .decorations(false);
+    // Debug builds only: expose the webview over the DevTools protocol for UI automation.
+    #[cfg(all(windows, debug_assertions))]
+    let builder = match std::env::var("NARRA_DEBUG_PORT") {
+        Ok(port) => builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+        )),
+        Err(_) => builder,
+    };
+    if let Err(e) = builder.build() {
         state.lock().unwrap().remove(&label);
         return Err(err(e));
     }

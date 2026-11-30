@@ -50,4 +50,16 @@ For filesystem changes, use disposable files and check existing-file opening, de
 
 For configuration changes, test missing keys, invalid values, reset, raw-file editing and propagation across windows. Test native font discovery on the supported operating systems.
 
+### Automating the desktop window
+
+Debug builds on Windows read `NARRA_DEBUG_PORT`. When it is set, each document webview listens on that Chrome DevTools Protocol port, so scripts can take screenshots, send keystrokes and evaluate expressions in the real app. Point `WEBVIEW2_USER_DATA_FOLDER` at a disposable folder to keep test storage out of your profile.
+
+```powershell
+$env:NARRA_DEBUG_PORT = 9333; $env:WEBVIEW2_USER_DATA_FOLDER = "$env:TEMP\narra-wv2"
+src-tauri\target\debug\narra.exe notes.md
+# then connect to http://127.0.0.1:9333/json
+```
+
+Release builds ignore the variable.
+
 Record which checks ran and their results in the contribution description. Compilation success alone does not establish that the native workflows passed.
