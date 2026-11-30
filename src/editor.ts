@@ -139,36 +139,66 @@ const mathPreview = StateField.define<DecorationSet>({
   },
   provide: (f) => EditorView.decorations.from(f),
 });
+const markNames: Record<string, string> = {
+  StrongEmphasis: "strong",
+  Emphasis: "em",
+  InlineCode: "code",
+  FencedCode: "code",
+  Blockquote: "quote",
+  HorizontalRule: "divider",
+};
 function markdownMarks(view: EditorView) {
   const ranges: import("@codemirror/state").Range<Decoration>[] = [],
-    active = view.state.doc.lineAt(view.state.selection.main.head).number;
+    doc = view.state.doc,
+    active = doc.lineAt(view.state.selection.main.head).number;
   for (const { from, to } of view.visibleRanges)
     syntaxTree(view.state).iterate({
       from,
       to,
       enter(n) {
-        const line = view.state.doc.lineAt(n.from);
-        const names: Record<string, string> = {
-          StrongEmphasis: "strong",
-          Emphasis: "em",
-          InlineCode: "code",
-          FencedCode: "code",
-          Blockquote: "quote",
-          HorizontalRule: "divider",
-        };
-        const cls = n.name.startsWith("ATXHeading")
-          ? "h" + n.name.slice(-1)
-          : names[n.name];
+        const line = doc.lineAt(n.from);
+        // Headings size the whole line, so hanging marks inherit the heading's metrics.
+        const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name);
+        if (heading) {
+          const last = doc.lineAt(n.to).number - (heading[1] === "Setext" ? 1 : 0);
+          for (let i = line.number; i <= last; i++)
+            ranges.push(
+              Decoration.line({ class: "md-h" + heading[2] }).range(doc.line(i).from),
+            );
+        }
+        const cls = markNames[n.name];
         if (cls && n.to > n.from)
           ranges.push(
             Decoration.mark({ class: "md-" + cls }).range(n.from, n.to),
           );
+        if (n.name === "HeaderMark") {
+          const parent = n.node.parent,
+            opening = !!parent?.name.startsWith("ATX") && n.from === parent.from,
+            gap = /^ */.exec(doc.sliceString(n.to, line.to))![0].length;
+          if (line.number === active) {
+            // Hang "## " in the left margin so heading text never shifts while editing.
+            if (opening && !doc.sliceString(line.from, n.from).trim())
+              ranges.push(
+                Decoration.mark({
+                  class: "md-hmark",
+                  attributes: { style: "--n:" + (n.to - n.from + gap) },
+                }).range(n.from, n.to + gap),
+              );
+            return;
+          }
+          // The parser's mark excludes the following space; hide it too so text sits flush.
+          ranges.push(Decoration.replace({}).range(n.from, n.to + (opening ? gap : 0)));
+          return;
+        }
         if (line.number === active) return;
-        if (
-          ["HeaderMark", "EmphasisMark", "CodeMark", "QuoteMark"].includes(
-            n.name,
-          )
-        )
+        if (n.name === "QuoteMark")
+          ranges.push(
+            Decoration.replace({}).range(
+              n.from,
+              n.to + (doc.sliceString(n.to, n.to + 1) === " " ? 1 : 0),
+            ),
+          );
+        if (["EmphasisMark", "CodeMark"].includes(n.name))
           ranges.push(Decoration.replace({}).range(n.from, n.to));
         if (n.name === "HorizontalRule")
           ranges.push(Decoration.line({ class: "rule" }).range(line.from));

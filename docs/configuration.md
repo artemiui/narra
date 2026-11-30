@@ -12,7 +12,7 @@ Desktop configuration lives at `~/.narra/config.json`, normally `C:\Users\<user>
 | body | Georgia | Font family string |
 | mono | Consolas | Font family string |
 | size | 19 | 12–32 px |
-| height | 1.65 | 1.2–2.2 |
+| height | 1.35 | 1.0–2.2 (Preferences: Line spacing) |
 | width | 740 | 540–1100 px |
 | scale | 1 | 0.85–1.35 |
 | bg | #faf8f5 | Six-digit hex color |
@@ -49,7 +49,7 @@ Choose Custom to use `bg`, `ink` and `accent`. In the current implementation the
   "body": "Georgia",
   "mono": "Consolas",
   "size": 19,
-  "height": 1.65,
+  "height": 1.35,
   "width": 740,
   "scale": 1,
   "bg": "#faf8f5",

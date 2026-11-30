@@ -62,7 +62,7 @@ The application also recognizes Meta for its global palette, preferences, save a
 
 ## Markdown and live preview
 
-Headings, emphasis, inline and fenced code, blockquotes, horizontal rules and lists receive in-place styling. Markdown markers on the active line remain visible for editing. Moving away hides supported markers.
+Headings (all six levels and underlined setext headings), emphasis, inline and fenced code, blockquotes, horizontal rules and lists receive in-place styling. Markdown markers on the active line remain visible for editing. Moving away hides supported markers together with the space that follows them, so headings and quotes align with body text. On the active line a heading's `#` marks hang in the left margin, so the heading text does not shift while you edit it.
 
 Use the live-preview command in Ctrl+P to switch to raw source. Preferences can also set raw source mode. The editor provides list and blockquote continuation on Enter. Press Enter on an empty prefixed line to leave that list or quote.
 

@@ -131,9 +131,26 @@ main,
 }
 .md-h1,
 .md-h2,
-.md-h3 {
+.md-h3,
+.md-h4,
+.md-h5,
+.md-h6 {
   font-weight: 600;
   letter-spacing: -0.025em;
+  /* Large type needs less leading; cap it so headings never float in empty space. */
+  line-height: min(var(--leading), 1.25);
+}
+.md-h6 {
+  color: color-mix(in srgb, var(--ink) 70%, var(--paper));
+}
+/* "## " on the active heading line hangs into the margin; --n is its character count. */
+.md-hmark {
+  font-family: var(--mono);
+  font-size: 0.7em;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted);
+  margin-inline-start: calc(var(--n) * -1ch);
 }
 .md-h1 {
   font-size: 1.95em;
