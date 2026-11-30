@@ -131,8 +131,10 @@ function monitor() {
       if (run !== usageRun) return;
       usageEl.textContent = `Narra ${megabytes(u.memory)} · CPU ${u.cpu.toFixed(1)}%`;
       usageEl.title =
-        `Only Narra is counted, never other apps: ${megabytes(u.memory)} across its ${u.processes} processes ` +
-        `(${megabytes(u.coreMemory)} in the core, the rest in its web view), using ${u.cpu.toFixed(1)}% of the CPU.`;
+        `Narra itself, as Task Manager shows it: ${megabytes(u.memory)} of memory, ${u.cpu.toFixed(1)}% CPU.
+` +
+        `The editor is drawn by a web view (${u.helpers} helper processes) using another ` +
+        `${megabytes(u.webviewMemory)} and ${u.webviewCpu.toFixed(1)}% CPU.`;
     })
     .catch(() => (usageEl.hidden = true))
     .finally(() => {
@@ -731,7 +733,7 @@ const shortcuts: Record<string, string> = {
   "Math: Symbol Dictionary": "Ctrl+M",
   "Go: Search All Notes": "Ctrl+Shift+F",
   "Go: Outline": "Ctrl+Shift+O",
-  "Go: Follow Link Under Cursor": "Alt+Enter",
+  "Go: Follow Link Under Cursor": "Ctrl+Enter",
 };
 Object.assign(actions, {
   "Settings: Open Preferences": preferences,

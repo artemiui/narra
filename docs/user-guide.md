@@ -83,7 +83,7 @@ Files are written using a temporary file in the destination directory followed b
 | F2 | Rename the open note |
 | Ctrl+Shift+F | Search the text of every note |
 | Ctrl+Shift+O | Jump to a heading in the open note |
-| Ctrl+click / Alt+Enter | Follow the wiki link under the pointer or cursor |
+| Click / Ctrl+Enter | Open the wiki link under the pointer or cursor |
 | Ctrl+M | Open symbol dictionary |
 | Ctrl+, | Open Preferences |
 | Ctrl+S | Save or choose a scratchpad destination |
@@ -132,7 +132,7 @@ Write `[[note name]]` to link to another note. Typing `[[` suggests notes as you
 
 Names ignore case and the `.md` extension. When two notes share a name, a bare name prefers the one in the same folder as the linking note. Narra writes the path form when it completes a link whose name is ambiguous.
 
-Off the active line, links show only their text (or alias), underlined. A link whose note doesn't exist yet appears dimmed with a dashed underline. Ctrl+click a link, or put the cursor in it and press Alt+Enter, to open it. Following a missing link creates the note in the linking note's folder.
+Off the active line, links show only their text (or alias), underlined. A link whose note doesn't exist yet appears dimmed with a dashed underline. Click a link, or put the cursor in it and press Ctrl+Enter, to open it. Clicking a link whose syntax is showing (because the cursor is in it) moves the cursor instead, so you can edit it. Following a missing link creates the note in the linking note's folder.
 
 Renaming or moving a note or folder rewrites every link that pointed to it, keeping `#heading` and `|alias` parts. A message reports how many notes changed.
 
@@ -152,7 +152,7 @@ Dragging a note from the sidebar into the text inserts a `[[link]]` to it.
 
 ## Memory and CPU
 
-The title bar shows how much memory and CPU Narra is using, refreshed every two seconds while the window is visible. The figures cover the whole app, including the web view's helper processes, which hold most of the memory. Hover for the breakdown. Turn the readout off with **Show memory and CPU use** in Preferences, or View: Toggle Memory and CPU Monitor in Ctrl+P.
+The title bar shows Narra's memory and CPU use, measured as Task Manager measures it (private working set), refreshed every two seconds while the window is visible. Hover to see the web view's helper processes, which draw the editor and are reported separately. Turn the readout off with **Show memory and CPU use** in Preferences, or View: Toggle Memory and CPU Monitor in Ctrl+P.
 
 ## Search and outline
 

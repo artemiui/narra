@@ -62,6 +62,8 @@ src-tauri\target\debug\narra.exe notes.md
 
 Release builds ignore the variable.
 
+If an installed Narra is running, its single-instance handler receives every launch with the same app identifier, including a debug build's. Build the test binary under its own identifier so the two never meet: `TAURI_CONFIG='{"identifier":"org.narra.editor.dev"}' cargo build`.
+
 ### Workspace index tests and benchmark
 
 `cargo test --manifest-path src-tauri/Cargo.toml` runs the index, link-resolution, rename-rewrite and search tests against temporary folders. For performance changes, run the ignored benchmark in release mode and compare against the table in the [architecture guide](architecture.md):
