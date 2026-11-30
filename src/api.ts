@@ -21,7 +21,7 @@ export type Session = {
   notesHome: string | null;
 };
 type Changed = { rel: string; tree: Tree; updated: number };
-export type Usage = { memory: number; coreMemory: number; cpu: number; processes: number };
+export type Usage = { memory: number; cpu: number; webviewMemory: number; webviewCpu: number; helpers: number };
 export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
 
 export const api = {

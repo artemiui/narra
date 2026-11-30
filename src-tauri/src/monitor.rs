@@ -1,5 +1,5 @@
-//! Narra's own memory and CPU use, summed over its whole process tree: the Rust core plus
-//! the webview's helper processes (WebView2 or WebKitGTK), which hold most of the memory.
+//! Narra's own memory and CPU use, measured as Task Manager does (private working set),
+//! with the web view's helper processes (WebView2 or WebKitGTK) reported separately.
 
 use serde::Serialize;
 use std::{
@@ -11,13 +11,50 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
-    /// Bytes resident across all of Narra's processes.
+    /// Narra's own process: private working set in bytes, as Task Manager's Memory column.
     pub memory: u64,
-    /// Bytes resident in the Rust core alone.
-    pub core_memory: u64,
-    /// Percent of total CPU capacity, as Task Manager reports it.
+    /// Narra's own process: percent of total CPU capacity, as Task Manager reports it.
     pub cpu: f32,
-    pub processes: usize,
+    /// The web view's helper processes (WebView2 or WebKitGTK), measured the same way.
+    pub webview_memory: u64,
+    pub webview_cpu: f32,
+    pub helpers: usize,
+}
+
+/// Memory that belongs to one process alone. Summing total working sets counts shared
+/// system libraries once per process and overstates use several times over.
+#[cfg(windows)]
+fn private_bytes(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            ProcessStatus::{
+                K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+            },
+            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
+    };
+    // SAFETY: the handle is checked before use and always closed; the struct is plain data
+    // whose size is passed to the call.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut counters: PROCESS_MEMORY_COUNTERS_EX2 = std::mem::zeroed();
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+        let ok = K32GetProcessMemoryInfo(
+            handle,
+            &mut counters as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
+            counters.cb,
+        );
+        CloseHandle(handle);
+        (ok != 0).then_some(counters.PrivateWorkingSetSize as u64)
+    }
+}
+#[cfg(not(windows))]
+fn private_bytes(_pid: u32) -> Option<u64> {
+    None
 }
 
 pub struct Monitor {
@@ -65,16 +102,24 @@ impl Monitor {
         } else {
             system.refresh_processes_specifics(ProcessesToUpdate::Some(&self.tree), true, kind);
         }
-        let processes: Vec<_> = self
+        let measure = |pid: &Pid| {
+            let process = system.process(*pid)?;
+            let memory = private_bytes(pid.as_u32()).unwrap_or_else(|| process.memory());
+            Some((memory, process.cpu_usage()))
+        };
+        let (memory, cpu) = measure(&me).unwrap_or_default();
+        let helpers: Vec<_> = self
             .tree
             .iter()
-            .filter_map(|p| system.process(*p))
+            .filter(|p| **p != me)
+            .filter_map(measure)
             .collect();
         Some(Usage {
-            memory: processes.iter().map(|p| p.memory()).sum(),
-            core_memory: system.process(me).map_or(0, |p| p.memory()),
-            cpu: processes.iter().map(|p| p.cpu_usage()).sum::<f32>() / self.cpus,
-            processes: processes.len(),
+            memory,
+            cpu: cpu / self.cpus,
+            webview_memory: helpers.iter().map(|h| h.0).sum(),
+            webview_cpu: helpers.iter().map(|h| h.1).sum::<f32>() / self.cpus,
+            helpers: helpers.len(),
         })
     }
 }
@@ -87,11 +132,11 @@ mod tests {
     fn samples_this_process() {
         let mut m = Monitor::new();
         let first = m.sample().unwrap();
-        assert!(first.processes >= 1);
         assert!(
-            first.core_memory > 1 << 20,
-            "a running test uses more than 1 MB"
+            first.memory > 256 << 10,
+            "a running test uses some private memory"
         );
+        assert!(first.memory < 1 << 30);
         std::thread::sleep(Duration::from_millis(50));
         let second = m.sample().unwrap();
         assert!(second.cpu >= 0.0 && second.cpu <= 100.0);

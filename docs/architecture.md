@@ -114,7 +114,7 @@ In the editor, wiki links are a view plugin inside the live-preview compartment,
 
 `preview.rs` fetches with `ureq` on a blocking worker. YouTube and Vimeo use oEmbed. X posts use `publish.twitter.com/oembed`, reading the post text from its HTML without running X's script. Everything else reads OpenGraph and Twitter card tags. Thumbnails and remote note images are downloaded into `~/.narra/cache/previews`, keyed by an FNV-1a hash of the URL. Failures are cached and retried after a week. Hosts on loopback, private or link-local addresses, `.local` names and IPv6 literals are never fetched.
 
-`monitor.rs` uses `sysinfo` to find every descendant of the app process every 10 s and refreshes only those in between. Memory is the sum of resident memory across the tree, and CPU is divided by the logical core count, as Task Manager shows it.
+`monitor.rs` uses `sysinfo` to find every descendant of the app process every 10 s and refreshes only those in between. On Windows, memory is each process's private working set from `K32GetProcessMemoryInfo`, the figure Task Manager shows. Summing total working sets would count shared system libraries once per process. The readout shows Narra's own process; the web view's helpers are reported separately. CPU is divided by the logical core count, as Task Manager does.
 
 ## Brand
 

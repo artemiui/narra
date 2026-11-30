@@ -256,6 +256,9 @@ kbd {
 .cm-wikilink-bracket {
   color: var(--muted);
 }
+.cm-wikilink {
+  cursor: pointer;
+}
 .mod .cm-wikilink {
   cursor: pointer;
   text-decoration-color: currentColor;

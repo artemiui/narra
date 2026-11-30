@@ -116,7 +116,7 @@ function decorate(view: EditorView, host: LinkHost): DecorationSet {
       const mark = Decoration.mark({
         class: "cm-wikilink" + (missing ? " cm-wikilink-missing" : ""),
         attributes: {
-          title: missing ? `Create “${link.target}” (Ctrl+click)` : "Ctrl+click to open",
+          title: missing ? `Create “${link.target}”` : `Open ${link.target}`,
           spellcheck: "false", // note names aren't dictionary words
         },
       });
@@ -289,12 +289,24 @@ export function links(host: LinkHost) {
   return [
     backlinksField(host),
     autocompletion({ override: [completions(host)], icons: false, maxRenderedOptions: 60 }),
-    keymap.of([{ key: "Alt-Enter", run: (v) => followAt(v, v.state.selection.main.head) }]),
+    // Ctrl+Enter (Alt+Enter too) opens the link under the cursor; otherwise Enter behaves as usual.
+    keymap.of([
+      { key: "Mod-Enter", run: (v) => followAt(v, v.state.selection.main.head) },
+      { key: "Alt-Enter", run: (v) => followAt(v, v.state.selection.main.head) },
+    ]),
     EditorView.domEventHandlers({
       mousedown(e, view) {
-        if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
+        if (e.button !== 0 || e.shiftKey || e.altKey) return false;
         const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-        if (pos === null || !followAt(view, pos)) return false;
+        if (pos === null) return false;
+        // A plain click opens a rendered link; a link being edited takes the click as a caret move.
+        if (!(e.ctrlKey || e.metaKey)) {
+          const link = linkAt(view.state, pos);
+          const sel = view.state.selection.main;
+          const editing = link && sel.from <= link.to && sel.to >= link.from;
+          if (!link || editing || !(e.target as Element).closest?.(".cm-wikilink")) return false;
+        }
+        if (!followAt(view, pos)) return false;
         e.preventDefault();
         return true;
       },
