@@ -17,6 +17,8 @@ import { api, native, split, trashName, type Buffer, type Session, type Tree } f
 import { choose, type Row } from "./palette";
 import { Sidebar, memory } from "./sidebar";
 import { closeMenu } from "./menu";
+import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost } from "./links";
+import { syntaxTree } from "@codemirror/language";
 
 const dialog = document.querySelector("dialog")!,
   panel = document.querySelector<HTMLElement>("#panel")!,
@@ -117,7 +119,7 @@ function apply(delta: Partial<Pref>, persist = true) {
   Object.assign(p, readPreferences({ ...p, ...delta }));
   appearance(p);
   if (view && previous !== p.raw)
-    view.dispatch({ effects: mode.reconfigure(p.raw ? [] : preview) });
+    view.dispatch({ effects: mode.reconfigure(live()) });
   if (persist) {
     const value = { ...p };
     prefsQueue = prefsQueue
@@ -186,15 +188,17 @@ function preferences() {
 }
 async function safeHTML() {
   const { marked } = await import("marked");
+  const wiki = /!?\[\[([^[\]\n|#]*)(?:#([^[\]\n|]*))?(?:\|([^[\]\n]*))?\]\]/g;
+  const plain = (s: string) => s.replace(wiki, (_m, t: string, h?: string, alias?: string) => alias ?? [t, h].filter(Boolean).join(" › "));
   const token = "NARRAMATH" + crypto.randomUUID().replaceAll("-", "") + "X";
   const ranges = equationRanges(view.state);
   const parts: string[] = [];
   let last = 0;
   ranges.forEach((r, i) => {
-    parts.push(view.state.sliceDoc(last, r.from), token + i + "Z");
+    parts.push(plain(view.state.sliceDoc(last, r.from)), token + i + "Z");
     last = r.to;
   });
-  parts.push(view.state.sliceDoc(last));
+  parts.push(plain(view.state.sliceDoc(last)));
   const doc = new DOMParser().parseFromString(
     marked.parse(parts.join(""), { async: false }) as string,
     "text/html",
@@ -311,12 +315,79 @@ function setTree(tree: Tree) {
   knownTree = tree;
   sidebar?.setTree(tree);
   if (!path && session.root && !blank.hidden) screen("empty", false);
+  if (view) {
+    view.dispatch({ effects: refreshLinks.of(null) });
+    loadBacklinks();
+  }
 }
+/** Moves the caret to a line (and optional column span) and centers it. */
+function reveal(line: number, from = 0, to = from) {
+  const doc = view.state.doc;
+  const l = doc.line(Math.min(Math.max(line + 1, 1), doc.lines));
+  const a = Math.min(l.from + from, l.to),
+    b = Math.min(l.from + to, l.to);
+  view.dispatch({ selection: { anchor: a, head: b }, effects: EditorView.scrollIntoView(a, { y: "center" }) });
+  view.focus();
+}
+/** The open note's headings from the syntax tree: level, text and position. */
+function outlineOf() {
+  const out: { level: number; text: string; line: number }[] = [];
+  syntaxTree(view.state).iterate({
+    enter(n) {
+      const m = /^(ATX|Setext)Heading(\d)$/.exec(n.name);
+      if (!m) return;
+      const line = view.state.doc.lineAt(n.from);
+      const text = line.text.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\s+#+\s*$/, "").trim();
+      if (text) out.push({ level: +m[2], text, line: line.number - 1 });
+      return false;
+    },
+  });
+  return out;
+}
+function jumpToHeading(heading: string) {
+  const want = heading.trim().toLowerCase();
+  const found = outlineOf().find((h) => h.text.toLowerCase() === want);
+  if (found) reveal(found.line);
+}
+let backlinkSeq = 0;
+function loadBacklinks() {
+  if (!session.root || !rel) return;
+  const mine = ++backlinkSeq,
+    note = rel;
+  api
+    .backlinks(note)
+    .then((list) => {
+      if (mine === backlinkSeq && note === rel) view.dispatch({ effects: setBacklinks.of(list) });
+    })
+    .catch(() => {});
+}
+/** Follows a wiki link: opens the note it names, creating it next to this one if missing. */
+async function follow(target: string, heading: string | null) {
+  if (!session.root) return toast("Open a folder to follow links between notes");
+  if (!target) return heading && jumpToHeading(heading);
+  const found = resolver(knownTree.notes).resolve(target, rel ?? "");
+  if (found) await openNote(found);
+  else {
+    const name = target.includes("/") || !rel ? target : split(rel).folder ? split(rel).folder + "/" + target : target;
+    await createNamed(name);
+  }
+  if (heading) jumpToHeading(heading);
+}
+const linkHost: LinkHost = {
+  notes: () => knownTree.notes,
+  current: () => rel,
+  follow,
+  headings: (note) => (session.root ? api.headings(note) : Promise.resolve([])),
+  open: (note, line) => openNote(note).then(() => reveal(line)),
+};
+const linkView = linkPreview(linkHost);
+const live = () => (p.raw ? [] : [preview, linkView]);
 const extensions = () => [
   history(),
   markdown(),
   engine(() => p.expand),
-  mode.of(p.raw ? [] : preview),
+  mode.of(live()),
+  links(linkHost),
   drawSelection(),
   EditorView.lineWrapping,
   placeholder("Start writing…"),
@@ -363,7 +434,7 @@ function show(b: Buffer) {
   external = true;
   try {
     view.setState(cached && cached.state.doc.toString() === b.text ? cached.state : makeState(b.text));
-    view.dispatch({ effects: mode.reconfigure(p.raw ? [] : preview) });
+    view.dispatch({ effects: mode.reconfigure(live()) });
   } finally {
     external = false;
   }
@@ -372,6 +443,7 @@ function show(b: Buffer) {
   label();
   sidebar?.mark();
   if (session.root && rel) memory(session.root).set({ last: rel });
+  loadBacklinks();
 }
 /** Swaps the window's note in place. `how` decides what happens to back/forward history. */
 async function openNote(target: string | null, how: "push" | "back" | "ahead" | "replace" = "push") {
@@ -451,6 +523,81 @@ function ago(ms: number) {
   if (s < 86400 * 7) return Math.floor(s / 86400) + " d ago";
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
+function search() {
+  if (!session.root) return folders();
+  const selected = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
+  choose({
+    title: "Search notes",
+    placeholder: "Search every note…",
+    empty: "Type to search the text of every note. Use \"quotes\" for exact phrases.",
+    initial: selected.includes("\n") ? "" : selected,
+    onError: fail,
+    source: async (q) => {
+      if (q.trim().length < 2) return [];
+      const found = await api.search(q);
+      return found.map((f) => {
+        const { folder, name } = split(f.path);
+        const marks = f.ranges.flatMap(([a, z]) => Array.from({ length: z - a }, (_, i) => a + i));
+        return {
+          label: f.text,
+          marks,
+          detail: (folder ? folder.replaceAll("/", " / ") + " / " : "") + name + " · line " + (f.line + 1),
+          run: async () => {
+            await openNote(f.path);
+            // Select the first match on that line.
+            const lineText = view.state.doc.line(Math.min(f.line + 1, view.state.doc.lines)).text;
+            const term = f.ranges.length ? f.text.slice(f.ranges[0][0], f.ranges[0][1]) : "";
+            const at = term ? lineText.toLowerCase().indexOf(term.toLowerCase()) : -1;
+            reveal(f.line, Math.max(at, 0), at >= 0 ? at + term.length : 0);
+          },
+        };
+      });
+    },
+  });
+}
+/**
+ * Scores how well `query` matches `text`: contiguous matches beat scattered ones, and
+ * earlier or word-start matches beat later ones. Returns -1 when it doesn't match.
+ */
+function score(query: string, text: string) {
+  const q = query.trim().toLowerCase(),
+    t = text.toLowerCase();
+  if (!q) return 0;
+  const at = t.indexOf(q);
+  if (at >= 0) return 2000 - at + (at === 0 || /[\s:/(–-]/.test(t[at - 1]) ? 500 : 0);
+  let offset = 0,
+    gaps = 0;
+  for (const ch of q) {
+    const i = t.indexOf(ch, offset);
+    if (i < 0) return -1;
+    if (offset && i > offset) gaps += i - offset;
+    offset = i + 1;
+  }
+  return 1000 - gaps;
+}
+/** Keeps the items matching `query`, best first; ties keep their original order. */
+function ranked<T>(items: T[], query: string, text: (item: T) => string) {
+  return items
+    .map((item, i) => ({ item, i, s: score(query, text(item)) }))
+    .filter((x) => x.s >= 0)
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.item);
+}
+function outline() {
+  const headings = outlineOf();
+  choose({
+    title: "Outline",
+    placeholder: "Jump to a heading…",
+    empty: headings.length ? "No matching heading" : "This note has no headings yet",
+    onError: fail,
+    source: (q) =>
+      ranked(headings, q, (h) => h.text).map((h) => ({
+          label: "\u2003".repeat(Math.max(0, h.level - 1)) + h.text,
+          hint: "H" + h.level,
+          run: () => reveal(h.line),
+        })),
+  });
+}
 function finder() {
   if (!session.root) return folders();
   choose({
@@ -527,6 +674,9 @@ const shortcuts: Record<string, string> = {
   "Go: Back": "Alt+←",
   "Go: Forward": "Alt+→",
   "Math: Symbol Dictionary": "Ctrl+M",
+  "Go: Search All Notes": "Ctrl+Shift+F",
+  "Go: Outline": "Ctrl+Shift+O",
+  "Go: Follow Link Under Cursor": "Alt+Enter",
 };
 Object.assign(actions, {
   "Settings: Open Preferences": preferences,
@@ -537,6 +687,7 @@ Object.assign(actions, {
   "View: Toggle Typewriter Scroll": () => apply({ typewriter: !p.typewriter }),
   "Math: Toggle Live Keyword Auto-Expand": () => apply({ expand: !p.expand }),
   "Math: Symbol Dictionary": () => dictionary(),
+  "Go: Outline": () => outline(),
   "View: Zoom In": () => zoom(p.size + 1),
   "View: Zoom Out": () => zoom(p.size - 1),
   "View: Reset Zoom": () => zoom(defaults.size),
@@ -568,6 +719,7 @@ function workspaceActions() {
     "View: Focus Sidebar": () => sidebar!.focus(),
     "Go: Back": () => travel("back"),
     "Go: Forward": () => travel("ahead"),
+    "Go: Search All Notes": search,
   });
 }
 for (const [name, template] of Object.entries(structures))
@@ -583,16 +735,10 @@ function commands() {
     placeholder: "Find a command…",
     onError: fail,
     source: (q) => {
-      const query = q.toLowerCase();
-      const rank = (name: string) => (recent.includes(name) ? 100 - recent.indexOf(name) : 0);
-      return Object.keys(actions)
-        .sort((a, b) => rank(b) - rank(a))
-        .filter((name) => {
-          let offset = 0;
-          const hay = name.toLowerCase();
-          return [...query].every((ch) => (offset = hay.indexOf(ch, offset) + 1) > 0);
-        })
-        .map((name) => ({
+      const used = (name: string) => (recent.includes(name) ? 100 - recent.indexOf(name) : 0);
+      const byUse = Object.keys(actions).sort((a, b) => used(b) - used(a));
+      // Match on the name without its "Category:" prefix too, so "sidebar" finds "View: Toggle Sidebar".
+      return ranked(byUse, q, (name) => name.replace(/^[^:]+:\s*/, "") + " " + name).map((name) => ({
           label: name,
           hint: shortcuts[name],
           run: () => {
@@ -684,6 +830,7 @@ async function start() {
       fail,
       focusEditor,
       toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
+      notify: (text) => toast(text),
     });
     sideToggle.hidden = false;
     sideToggle.onclick = () => sidebar!.toggle();
@@ -746,6 +893,11 @@ dialog.onclose = () => {
   // so commands that focus something else (like an inline rename) keep it.
   if (view && (document.activeElement === document.body || !document.activeElement)) focusEditor();
 };
+const holdMod = (e: KeyboardEvent | MouseEvent) => document.body.classList.toggle("mod", e.ctrlKey || e.metaKey);
+window.addEventListener("keydown", holdMod);
+window.addEventListener("keyup", holdMod);
+window.addEventListener("blur", () => document.body.classList.remove("mod"));
+window.addEventListener("focus", () => loadBacklinks());
 window.addEventListener("mousemove", (e) => {
   if (e.clientY < 55) document.body.classList.remove("writing");
 });
@@ -770,6 +922,7 @@ window.addEventListener(
       "Ctrl+p": commands,
       "Ctrl+o": finder,
       "Ctrl+m": dictionary,
+      "Ctrl+Shift+o": outline,
       "Ctrl+,": preferences,
       "Ctrl+s": () => save(true),
       "Ctrl+=": () => zoom(p.size + 1),
@@ -783,6 +936,7 @@ window.addEventListener(
         "Ctrl+n": newNote,
         "Ctrl+\\": () => sidebar!.toggle(),
         "Ctrl+Shift+e": () => sidebar!.focus(),
+        "Ctrl+Shift+f": search,
         "Alt+ArrowLeft": () => travel("back"),
         "Alt+ArrowRight": () => travel("ahead"),
       });

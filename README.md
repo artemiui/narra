@@ -32,9 +32,14 @@ Opening a note that lives inside an open workspace shows it in that workspace's 
 | Alt+← / Alt+→ | Back and forward through visited notes (mouse side buttons too) |
 | F2 | Rename the open note |
 | Ctrl+P | Every command, with its shortcut |
+| Ctrl+Shift+F | Search the text of every note |
+| Ctrl+Shift+O | Jump to a heading |
+| Ctrl+click, Alt+Enter | Follow a `[[wiki link]]` |
 | Ctrl+M | Math symbol dictionary |
 
 In the sidebar, arrow keys move and expand, Enter opens, F2 renames and Delete moves to the Recycle Bin or Trash. Drag notes and folders to move them, and right-click for more. Notes save as you type, and each note keeps its cursor, scroll position and undo history while you move between them.
+
+Link notes with `[[note name]]`. Typing `[[` suggests notes, links you rename stay connected, and every note ends with a list of the notes that link to it. On a 5,000-note workspace, fuzzy finding takes about 2 ms and full-text search under 20 ms.
 
 ## Writing
 

@@ -52,6 +52,10 @@ The command opens the platform printing flow. Select the operating system's PDF 
 
 The sidebar lists `.md` and `.markdown` files only. It skips hidden entries (names starting with a dot), `node_modules` and anything matched by the workspace's `.gitignore`. Files that other programs add appear automatically within a moment of being written.
 
+## A link shows as missing although the note exists
+
+Link names ignore case and the `.md` extension, but not other differences such as spaces versus hyphens. Links inside code spans and fenced code blocks are not links. If two notes share a name, add the folder, as in `[[physics/notes]]`, to choose one.
+
 ## "That note is open in another window"
 
 A note can be open in only one window at a time. Narra focuses the window that has it, often a single-file window opened from the terminal. Close that window to open the note in the workspace.
@@ -62,7 +66,7 @@ Builds before the workspace release had a race on Windows. The launcher's acknow
 
 ## Current verification limits
 
-Frontend TypeScript checks, production bundling, Windows Rust compilation and the workspace index unit tests (`cargo test`) pass. On Windows, scripted UI automation of the debug build has exercised workspaces, the finder, history, note creation, rename, move, delete, external changes, the welcome and empty screens, launch routing, deferred file creation and `--wait`.
+Frontend TypeScript checks, production bundling, Windows Rust compilation and the workspace index unit tests (`cargo test`) pass. On Windows, scripted UI automation of the debug build has exercised workspaces, the finder, history, note creation, rename, move, delete, external changes, the welcome and empty screens, launch routing, deferred file creation, `--wait`, wiki-link rendering, following and completion, backlinks, link rewriting on rename, full-text search and the outline.
 
 Printing, Linux behavior and production bundles still need end-to-end verification. The startup, frame-time and memory targets have not been benchmarked.
 

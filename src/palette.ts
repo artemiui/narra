@@ -23,6 +23,8 @@ export type Chooser = {
   /** Shift+Enter: act on the typed text itself, e.g. create a note with that name. */
   alternate?: (query: string) => unknown;
   empty?: string;
+  /** Text to start with, selected so typing replaces it. */
+  initial?: string;
   onError: (e: unknown) => void;
 };
 
@@ -166,7 +168,9 @@ export function choose(o: Chooser) {
       } else pick(index);
     }
   };
+  if (o.initial) input.value = o.initial;
   if (!dialog.open) dialog.showModal();
   draw();
   input.focus();
+  input.select();
 }

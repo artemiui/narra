@@ -381,6 +381,8 @@ export function engine(expand: () => boolean) {
           insert: text + v.state.sliceDoc(from, to) + closer,
         },
         selection: { anchor: from + 1, head: to + 1 },
+        // Marked as typing so autocompletion (e.g. after "[[") still activates.
+        userEvent: "input.type",
       });
       return true;
     }),

@@ -62,4 +62,12 @@ src-tauri\target\debug\narra.exe notes.md
 
 Release builds ignore the variable.
 
+### Workspace index tests and benchmark
+
+`cargo test --manifest-path src-tauri/Cargo.toml` runs the index, link-resolution, rename-rewrite and search tests against temporary folders. For performance changes, run the ignored benchmark in release mode and compare against the table in the [architecture guide](architecture.md):
+
+```sh
+cargo test --release --manifest-path src-tauri/Cargo.toml bench_large_workspace -- --ignored --nocapture
+```
+
 Record which checks ran and their results in the contribution description. Compilation success alone does not establish that the native workflows passed.

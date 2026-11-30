@@ -9,6 +9,7 @@
 | src/palette.ts | The shared chooser behind the command palette, finder and symbol dictionary |
 | src/sidebar.ts | Folder tree, inline create and rename, drag to move, context menu, resizing and per-workspace UI memory |
 | src/menu.ts | Keyboard-navigable context menus |
+| src/links.ts | Wiki-link rendering, following, completion and the backlinks section |
 | src/editor.ts | CodeMirror extensions, math indexing, decorations, typing behavior and template fields |
 | src/settings.ts | Defaults, validation, CSS variables and Preferences UI |
 | src/style.css | Canvas, typography, overlays, caret and print styles |
@@ -16,7 +17,8 @@
 | src/commands/symbols.ts | Symbol dictionary and aliases |
 | src/commands/mathAutoExpand.ts | Alias lookup and structural expansion |
 | src-tauri/src/main.rs | CLI, launch routing, window and document registry, files, watchers, fonts and IPC |
-| src-tauri/src/workspace.rs | Workspace index, fuzzy matching, recursive watcher and note/folder operations |
+| src-tauri/src/workspace.rs | Workspace index, fuzzy and full-text search, backlinks, recursive watcher and note/folder operations |
+| src-tauri/src/links.rs | Wiki-link parsing, resolution and rename rewriting |
 | src-tauri/tauri.conf.json | Application, build, CSP and bundle configuration |
 | src-tauri/capabilities/default.json | Webview permissions |
 | scripts/ | Source installers |
@@ -53,6 +55,9 @@ For waiting invocations, the launcher binds a loopback TCP listener. The GUI con
 | trash_entry | Move an item to the Recycle Bin or Trash |
 | reveal_entry | Show an item in the system file manager |
 | open_workspace | Open a folder as a workspace, converting an empty welcome window in place |
+| search | Full-text search across every note |
+| backlinks | Notes linking to a note, with the first mention's line |
+| headings | A note's headings, for `[[note#` completion |
 
 The `disk-change` event carries an updated buffer to its window. The `preferences` event broadcasts configuration to open windows. `tree-changed` carries a workspace's new folder and note list after notes or folders appear, disappear or move. `open-note` asks a workspace window to show a note, and `moved` tells a window its note's path changed.
 
@@ -68,11 +73,35 @@ Watcher callbacks compare the disk text with the backend buffer. Equal text supp
 
 ## Workspace index
 
-`Workspace::open` walks the folder with the `ignore` crate's parallel walker, which honors `.gitignore` and skips hidden entries and `node_modules`. The index keeps every folder and every note's modification time behind a read-write lock.
+`Workspace::open` walks the folder with the `ignore` crate's parallel walker, which honors `.gitignore` and skips hidden entries and `node_modules`. The index holds every folder and, for every note, its text, its parsed wiki links and a modification stamp (nanosecond mtime and size), all behind a read-write lock. Files over 8 MB are listed but not indexed. A rescan reuses the text and links of notes whose stamp is unchanged, so file operations only reread what actually changed.
 
-A recursive watcher, debounced by 120 ms through `notify-debouncer-mini`, keeps the index current. Events for known notes that still exist only refresh their modification time, so autosaves never trigger rescans or sidebar updates. Events for other files, such as images, are ignored. Anything else (a new, removed or moved note or folder) triggers a rescan, and the window receives `tree-changed` only when the set of notes or folders actually changed. File operations also rescan synchronously and return the new tree, so the sidebar updates without waiting for the watcher.
+A recursive watcher, debounced by 120 ms through `notify-debouncer-mini`, keeps the index current. Events for known notes reread only that note, so autosaves never trigger rescans or sidebar updates. Events for other files, such as images, are ignored. Anything else (a new, removed or moved note or folder) triggers a rescan, and the window receives `tree-changed` only when the set of notes or folders actually changed. File operations also rescan synchronously and return the new tree, so the sidebar updates without waiting for the watcher.
 
 Finder queries run `nucleo-matcher` with path-aware bonuses over workspace-relative paths without extensions. Results are sorted by score, then recency, and returned with match positions converted to UTF-16 offsets for highlighting in the webview. User-supplied names are validated segment by segment: nothing can escape the root, start with a dot, or use characters and names that Windows reserves.
+
+## Links, backlinks and search
+
+`links.rs` parses `[[target#heading|alias]]` and `![[embed]]`, skipping fenced code blocks and inline code. `Names` resolves a target: a path form (containing `/`) is looked up from the root, then relative to the linking note's folder. A bare name matches file names in any folder, preferring the linking note's folder. Matching ignores case and the Markdown extension. `src/links.ts` mirrors these rules so the editor styles missing links exactly as Rust indexes them.
+
+Backlinks resolve every indexed link and group the hits by linking note. Each entry includes the first mention's line, shortened around the highlighted link.
+
+Renames plan the link rewrite against the index before anything moves. For each link, Rust compares what it resolved to before the move with what the same text would resolve to afterwards, given the new set of names. When they differ, it writes the shortest text that reliably resolves to the moved note: the bare name when it's unique or in the same folder, otherwise the root path. Path-form links stay path-form. This also repairs links that a rename would otherwise make ambiguous. Only then does the move happen, and the changed notes are written atomically at their new locations.
+
+Search splits the query into terms, keeping `"quoted phrases"` together, and is case-sensitive only when the query contains a capital letter. It runs in two phases with `rayon`. First, every note that contains all terms is scanned once with a single alternation regex, recording up to 20 matching lines as offsets without building strings. Then the notes are ranked by matching lines and recency, and snippets with UTF-16 highlight ranges are built only for the first 300 lines returned.
+
+Measured on a generated 5,000-note, 10 MB workspace in a release build (`cargo test --release bench_large_workspace -- --ignored --nocapture`):
+
+| Operation | Time |
+| --- | --- |
+| Open: walk, read and parse links | ~105 ms |
+| Rescan with nothing changed | ~25 ms |
+| Fuzzy find | ~2 ms |
+| Full-text search where every note matches | ~19 ms |
+| Phrase search | ~8 ms |
+| Backlinks for one note | ~5 ms |
+| Rename and rewrite links | ~40 ms |
+
+In the editor, wiki links are a view plugin inside the live-preview compartment, so raw mode shows plain text. Following links (Ctrl+click, Alt+Enter), completion and the backlinks block widget work in both modes. Completion activates on typing; bracket auto-pairing marks its edits as `input.type` for that reason. HTML and PDF export replace wiki links with their visible text.
 
 ## Note switching
 

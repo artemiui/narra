@@ -81,6 +81,9 @@ Files are written using a temporary file in the destination directory followed b
 | Ctrl+Shift+E | Focus the sidebar |
 | Alt+← / Alt+→ | Back / forward through visited notes |
 | F2 | Rename the open note |
+| Ctrl+Shift+F | Search the text of every note |
+| Ctrl+Shift+O | Jump to a heading in the open note |
+| Ctrl+click / Alt+Enter | Follow the wiki link under the pointer or cursor |
 | Ctrl+M | Open symbol dictionary |
 | Ctrl+, | Open Preferences |
 | Ctrl+S | Save or choose a scratchpad destination |
@@ -114,6 +117,32 @@ Typing a dollar sign inserts a closing dollar sign. Typing a second dollar sign 
 Ctrl+M searches individual symbols by name, category or LaTeX. Inserting outside a math range wraps the symbol in dollar delimiters. Inserting inside a math range adds the LaTeX directly.
 
 Ctrl+P provides fractions, roots, powers, subscripts, calculus templates, matrices, cases and aligned equations. Selected text fills the first template field. Use Tab to reach subsequent fields.
+
+## Links between notes
+
+Write `[[note name]]` to link to another note. Typing `[[` suggests notes as you type, and Enter completes the link with its closing brackets. Typing `#` after a note's name, as in `[[lecture-04#`, suggests that note's headings.
+
+| Syntax | Meaning |
+| --- | --- |
+| `[[lecture-04]]` | The note named lecture-04, in any folder |
+| `[[physics/lecture-04]]` | The note at that path from the workspace root |
+| `[[lecture-04#Euler–Lagrange]]` | That note, scrolled to a heading |
+| `[[lecture-04\|the lecture]]` | Shown as "the lecture" |
+| `[[#Summary]]` | A heading in the same note |
+
+Names ignore case and the `.md` extension. When two notes share a name, a bare name prefers the one in the same folder as the linking note. Narra writes the path form when it completes a link whose name is ambiguous.
+
+Off the active line, links show only their text (or alias), underlined. A link whose note doesn't exist yet appears dimmed with a dashed underline. Ctrl+click a link, or put the cursor in it and press Alt+Enter, to open it. Following a missing link creates the note in the linking note's folder.
+
+Renaming or moving a note or folder rewrites every link that pointed to it, keeping `#heading` and `|alias` parts. A message reports how many notes changed.
+
+Below the last line of a note, "Linked from" lists every note that links to it, with the linking sentence. Click an entry to open that note at the link.
+
+## Search and outline
+
+Ctrl+Shift+F searches the text of every note in the workspace as you type. A note matches when it contains every word you typed. Each matching line appears with the matches in bold and the note's location beneath. Searches ignore case unless you type a capital letter, and `"quoted words"` match as a phrase. Choosing a result opens the note with the match selected. Selected text pre-fills the search.
+
+Ctrl+Shift+O lists the open note's headings, indented by level. Type to filter, then Enter to jump.
 
 ## Keyword expansion
 

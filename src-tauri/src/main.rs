@@ -1,3 +1,4 @@
+mod links;
 mod workspace;
 
 use clap::Parser;
@@ -15,7 +16,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use uuid::Uuid;
-use workspace::{is_note, Hit, Tree, Workspace};
+use workspace::{atomic, is_note, Backlink, Found, Hit, Tree, Workspace};
 
 #[derive(Parser)]
 #[command(version, about = "A fast Markdown and LaTeX notes editor")]
@@ -85,16 +86,6 @@ fn canonical(p: &Path) -> Result<PathBuf> {
             .map_err(err)?
             .join(p.file_name().ok_or("Missing filename")?))
     }
-}
-fn atomic(path: &Path, text: &str) -> Result<()> {
-    let mut tmp =
-        tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing parent")?).map_err(err)?;
-    tmp.write_all(text.as_bytes()).map_err(err)?;
-    if let Ok(m) = fs::metadata(path) {
-        fs::set_permissions(tmp.path(), m.permissions()).map_err(err)?
-    }
-    tmp.persist(path).map_err(err)?;
-    Ok(())
 }
 
 // Recently opened workspaces, most recent first, persisted in ~/.narra/state.json.
@@ -433,6 +424,8 @@ async fn open_note(
 struct Changed {
     rel: String,
     tree: Tree,
+    /// Notes whose links were rewritten by a rename.
+    updated: usize,
 }
 #[tauri::command]
 async fn create_note(window: WebviewWindow, docs: State<'_, Docs>, rel: String) -> Result<Changed> {
@@ -441,6 +434,7 @@ async fn create_note(window: WebviewWindow, docs: State<'_, Docs>, rel: String) 
     Ok(Changed {
         rel,
         tree: ws.tree(),
+        updated: 0,
     })
 }
 #[tauri::command]
@@ -458,14 +452,15 @@ async fn rename_entry(
     to: String,
 ) -> Result<Changed> {
     let ws = workspace_of(&docs, window.label())?;
-    let (source, target, rel) = ws.rename(&from, &to)?;
+    let renamed = ws.rename(&from, &to)?;
+    let (source, target) = (&renamed.source, &renamed.target);
     let app = window.app_handle();
     let mut map = docs.lock().unwrap();
     for (label, doc) in map.iter_mut() {
         let Some(old) = doc.buffer.path.clone() else {
             continue;
         };
-        let Ok(rest) = old.strip_prefix(&source) else {
+        let Ok(rest) = old.strip_prefix(source) else {
             continue;
         };
         let moved = if rest.as_os_str().is_empty() {
@@ -479,9 +474,30 @@ async fn rename_entry(
         let _ = app.emit_to(label.as_str(), "moved", &doc.buffer);
     }
     Ok(Changed {
-        rel,
+        rel: renamed.rel,
         tree: ws.tree(),
+        updated: renamed.updated,
     })
+}
+#[tauri::command]
+async fn search(window: WebviewWindow, docs: State<'_, Docs>, query: String) -> Result<Vec<Found>> {
+    Ok(workspace_of(&docs, window.label())?.search(&query))
+}
+#[tauri::command]
+async fn backlinks(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    rel: String,
+) -> Result<Vec<Backlink>> {
+    Ok(workspace_of(&docs, window.label())?.backlinks(&rel))
+}
+#[tauri::command]
+async fn headings(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    rel: String,
+) -> Result<Vec<String>> {
+    Ok(workspace_of(&docs, window.label())?.headings(&rel))
 }
 #[tauri::command]
 async fn trash_entry(window: WebviewWindow, docs: State<'_, Docs>, rel: String) -> Result<Tree> {
@@ -675,6 +691,9 @@ fn run() -> Result<()> {
                 session,
                 tree,
                 find,
+                search,
+                backlinks,
+                headings,
                 open_note,
                 create_note,
                 create_folder,

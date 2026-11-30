@@ -13,6 +13,7 @@ export type Host = {
   fail(e: unknown): void;
   focusEditor(): void;
   toggled(open: boolean): void;
+  notify(text: string): void;
 };
 
 type Entry = { name: string; path: string; dir: boolean; kids: Entry[] };
@@ -333,6 +334,7 @@ export class Sidebar {
         const current = this.host.current();
         if (current && (current === edit.path || current.startsWith(edit.path + "/"))) await this.host.flush();
         const r = await api.rename(edit.path, join(edit.folder, value + ext));
+        this.updatedLinks(r.updated);
         if (dir && this.expanded.delete(edit.path)) this.expanded.add(r.rel);
         this.host.moved(edit.path, r.rel);
         this.focused = r.rel;
@@ -344,6 +346,10 @@ export class Sidebar {
       this.render();
       this.host.fail(e);
     }
+  }
+
+  private updatedLinks(count: number) {
+    if (count) this.host.notify(`Updated links in ${count} ${count === 1 ? "note" : "notes"}`);
   }
 
   private persist() {
@@ -365,6 +371,7 @@ export class Sidebar {
       const current = this.host.current();
       if (current && (current === from || current.startsWith(from + "/"))) await this.host.flush();
       const r = await api.rename(from, to);
+      this.updatedLinks(r.updated);
       if (this.expanded.delete(from)) this.expanded.add(r.rel);
       if (folder) this.expanded.add(folder);
       this.host.moved(from, r.rel);

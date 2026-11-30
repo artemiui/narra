@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { Backlink } from "./links";
 
 export const native = isTauri();
 
@@ -18,13 +19,17 @@ export type Session = {
   recent: string[];
   notesHome: string | null;
 };
-type Changed = { rel: string; tree: Tree };
+type Changed = { rel: string; tree: Tree; updated: number };
+export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
 
 export const api = {
   buffer: () => invoke<Buffer>("buffer"),
   session: () => invoke<Session>("session"),
   tree: () => invoke<Tree>("tree"),
   find: (query: string) => invoke<Hit[]>("find", { query }),
+  search: (query: string) => invoke<Found[]>("search", { query }),
+  backlinks: (rel: string) => invoke<Backlink[]>("backlinks", { rel }),
+  headings: (rel: string) => invoke<string[]>("headings", { rel }),
   openNote: (rel: string | null) => invoke<Buffer>("open_note", { rel }),
   createNote: (rel: string) => invoke<Changed>("create_note", { rel }),
   createFolder: (rel: string) => invoke<Tree>("create_folder", { rel }),

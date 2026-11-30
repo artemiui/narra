@@ -226,6 +226,116 @@ kbd {
 .cm-content .katex {
   font-size: var(--math);
 }
+/* Wiki links */
+:root {
+  --link: color-mix(in srgb, var(--ink) 72%, #3f73b0);
+}
+.cm-wikilink {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent);
+}
+.cm-wikilink-missing {
+  color: var(--muted);
+  text-decoration-style: dashed;
+  text-decoration-color: var(--muted);
+}
+.cm-wikilink-bracket {
+  color: var(--muted);
+}
+.mod .cm-wikilink {
+  cursor: pointer;
+  text-decoration-color: currentColor;
+}
+/* Linked-from section at the end of a note */
+.backlinks {
+  margin-top: 3.5em;
+  padding-top: 1.1em;
+  border-top: 1px solid var(--edge);
+  font: 13.5px/1.45 "Segoe UI", system-ui, sans-serif;
+  white-space: normal;
+}
+.backlinks h2 {
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.backlinks button {
+  display: block;
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  text-align: left;
+}
+.backlinks button:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.backlinks .from {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+}
+.backlinks small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.backlinks .context {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--ink) 68%, var(--paper));
+}
+.backlinks mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: inherit;
+}
+/* Completion popup for [[ links */
+.cm-tooltip.cm-tooltip-autocomplete {
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow:
+    0 10px 30px rgb(0 0 0 / 0.12),
+    0 2px 6px rgb(0 0 0 / 0.06);
+  font: 13.5px/1.3 "Segoe UI", system-ui, sans-serif;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: 17em;
+  min-width: 220px;
+  font-family: inherit !important;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 5px 10px !important;
+  border-radius: 5px;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: color-mix(in srgb, var(--ink) 9%, transparent) !important;
+  color: var(--ink) !important;
+}
+.cm-completionDetail {
+  margin-left: 12px;
+  font-style: normal !important;
+  color: var(--muted);
+}
+.cm-completionMatchedText {
+  text-decoration: none !important;
+  font-weight: 700;
+}
 dialog {
   width: min(540px, calc(100% - 32px));
   max-height: 80dvh;
