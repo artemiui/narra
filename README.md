@@ -1,6 +1,6 @@
 # Narra
 
-A keyboard-native, single-file Markdown and LaTeX editor for Windows and Linux. Can be used in tandem with nvim as frontend.
+A fast, keyboard-native Markdown and LaTeX notes app for Windows and Linux. Notes are plain `.md` files in a folder you choose. Rust indexes, searches and watches the folder, so the editor stays quick however many notes you keep. It also works as a single-file editor from the terminal, alongside nvim or as your git editor.
 
 ## Install from source
 
@@ -11,25 +11,39 @@ From a checkout, run `./scripts/install.ps1` in PowerShell or `sh scripts/instal
 ## Terminal
 
 ```sh
-narra notes.md
-narra
-echo "# Draft" | narra
+narra ~/notes          # open a folder of notes as a workspace
+narra                  # reopen your last workspace (or the welcome screen)
+narra notes.md         # edit one file
+echo "# Draft" | narra # start a scratchpad from piped text
 narra --wait message.md
 git config core.editor "narra --wait"
 ```
 
-A new path creates a file after typing. A scratchpad or piped buffer stays in memory until Ctrl+S. Closing an unsaved scratchpad discards it. Open an existing path again to focus its window.
+Opening a note that lives inside an open workspace shows it in that workspace's window. Opening a folder that already has a window focuses it. `--wait` always uses its own window and keeps the terminal attached until it closes.
+
+## Notes and navigation
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+O | Find a note by name (fuzzy). Enter opens it; Shift+Enter creates the typed name |
+| Ctrl+N | New note in the current folder |
+| Ctrl+\\ | Show or hide the sidebar |
+| Ctrl+Shift+E | Move focus to the sidebar |
+| Alt+← / Alt+→ | Back and forward through visited notes (mouse side buttons too) |
+| F2 | Rename the open note |
+| Ctrl+P | Every command, with its shortcut |
+| Ctrl+M | Math symbol dictionary |
+
+In the sidebar, arrow keys move and expand, Enter opens, F2 renames and Delete moves to the Recycle Bin or Trash. Drag notes and folders to move them, and right-click for more. Notes save as you type, and each note keeps its cursor, scroll position and undo history while you move between them.
 
 ## Writing
 
-Ctrl+P searches commands and templates. Ctrl+O searches individual symbols by name, category or LaTeX. Use arrow keys and Enter to choose, Escape to dismiss and Tab to move between template fields. The command palette includes Markdown and HTML copying, document count and PDF export through the print dialog.
+Ctrl+P searches commands and templates. Ctrl+M searches individual symbols by name, category or LaTeX. Use arrow keys and Enter to choose, Escape to dismiss and Tab to move between template fields. The command palette includes Markdown and HTML copying, document count and PDF export through the print dialog.
 
-Open Preferences with Ctrl+, to change the theme, fonts, writing width, caret, math expansion and autosave delay. Ctrl+= and Ctrl+- adjust the type size and Ctrl+0 restores the default. Preferences are stored in `~/.narra/config.json`.
+Open Preferences with Ctrl+, to change the theme, fonts, writing width, line spacing, caret, math expansion and autosave delay. Ctrl+= and Ctrl+- adjust the type size and Ctrl+0 restores the default. Preferences are stored in `~/.narra/config.json`.
 
 ## Development
 
 Browse the [documentation](docs/README.md) for installation, usage, configuration, architecture, contributor guidance and troubleshooting.
 
-Run `npm ci` followed by `npm run tauri -- dev -- -- --wait`. For browser-only work, run `npm run dev`. Native file watching, system font discovery and CLI routing require the desktop runtime. Run `npm run build` to type-check and bundle the frontend.
-
-
+Run `npm ci` followed by `npm run tauri -- dev -- -- ~/notes`. For browser-only work, run `npm run dev`. Workspaces, file watching, system font discovery and CLI routing require the desktop runtime. Run `npm run build` to type-check and bundle the frontend, and `cargo test --manifest-path src-tauri/Cargo.toml` for the workspace index tests.

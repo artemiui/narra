@@ -1,5 +1,8 @@
+mod workspace;
+
 use clap::Parser;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify_debouncer_mini::Debouncer;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -8,15 +11,18 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use uuid::Uuid;
+use workspace::{is_note, Hit, Tree, Workspace};
 
 #[derive(Parser)]
-#[command(version, about = "A single-file Markdown and LaTeX editor")]
+#[command(version, about = "A fast Markdown and LaTeX notes editor")]
 struct Args {
+    /// A note to edit, or a folder to open as a workspace. Omit to reopen the last workspace.
     path: Option<PathBuf>,
+    /// Keep the terminal attached until the note's window closes (for git and other tools).
     #[arg(short, long)]
     wait: bool,
     #[arg(long, hide = true)]
@@ -33,11 +39,27 @@ struct Buffer {
     path: Option<PathBuf>,
     text: String,
     version: u64,
+    /// Workspace-relative path when the note belongs to the window's workspace.
+    rel: Option<String>,
 }
+#[derive(Default)]
 struct Doc {
     buffer: Buffer,
     watchers: Option<RecommendedWatcher>,
     waits: Vec<TcpStream>,
+    workspace: Option<Arc<Workspace>>,
+    tree_watcher: Option<Debouncer<RecommendedWatcher>>,
+    welcome: bool,
+}
+impl Default for Buffer {
+    fn default() -> Self {
+        Buffer {
+            path: None,
+            text: String::new(),
+            version: 0,
+            rel: None,
+        }
+    }
 }
 type Docs = Mutex<HashMap<String, Doc>>;
 type Result<T> = std::result::Result<T, String>;
@@ -45,6 +67,9 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 fn home() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("NARRA_HOME") {
+        return Ok(PathBuf::from(dir));
+    }
     Ok(dirs::home_dir()
         .ok_or("Home directory unavailable")?
         .join(".narra"))
@@ -54,11 +79,9 @@ fn inbox(id: Uuid) -> Result<PathBuf> {
 }
 fn canonical(p: &Path) -> Result<PathBuf> {
     if p.exists() {
-        p.canonicalize().map_err(err)
+        dunce::canonicalize(p).map_err(err)
     } else {
-        Ok(p.parent()
-            .ok_or("Missing parent")?
-            .canonicalize()
+        Ok(dunce::canonicalize(p.parent().ok_or("Missing parent")?)
             .map_err(err)?
             .join(p.file_name().ok_or("Missing filename")?))
     }
@@ -73,6 +96,33 @@ fn atomic(path: &Path, text: &str) -> Result<()> {
     tmp.persist(path).map_err(err)?;
     Ok(())
 }
+
+// Recently opened workspaces, most recent first, persisted in ~/.narra/state.json.
+#[derive(Serialize, Deserialize, Default)]
+struct Saved {
+    #[serde(default)]
+    recent: Vec<PathBuf>,
+}
+fn saved() -> Saved {
+    home()
+        .ok()
+        .and_then(|h| fs::read(h.join("state.json")).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+fn remember(root: &Path) -> Result<()> {
+    let mut state = saved();
+    state.recent.retain(|p| p != root && p.is_dir());
+    state.recent.insert(0, root.to_path_buf());
+    state.recent.truncate(8);
+    let dir = home()?;
+    fs::create_dir_all(&dir).map_err(err)?;
+    atomic(
+        &dir.join("state.json"),
+        &serde_json::to_string_pretty(&state).map_err(err)?,
+    )
+}
+
 fn watch(app: &AppHandle, label: &str, path: &Path) -> Result<RecommendedWatcher> {
     let target = path.to_path_buf();
     let handle = app.clone();
@@ -103,8 +153,127 @@ fn watch(app: &AppHandle, label: &str, path: &Path) -> Result<RecommendedWatcher
         .map_err(err)?;
     Ok(watcher)
 }
+fn focus(app: &AppHandle, label: &str) -> Result<()> {
+    if let Some(w) = app.get_webview_window(label) {
+        let _ = w.unminimize();
+        w.set_focus().map_err(err)?
+    }
+    Ok(())
+}
+fn window(app: &AppHandle, label: &str) -> Result<()> {
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+        .title("Narra")
+        .inner_size(1100., 760.)
+        .min_inner_size(420., 320.)
+        .decorations(false)
+        // HTML drag and drop moves notes in the sidebar and receives dropped images.
+        .disable_drag_drop_handler();
+    // Debug builds only: expose the webview over the DevTools protocol for UI automation.
+    #[cfg(all(windows, debug_assertions))]
+    let builder = match std::env::var("NARRA_DEBUG_PORT") {
+        Ok(port) => builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+        )),
+        Err(_) => builder,
+    };
+    builder.build().map(|_| ()).map_err(err)
+}
+/// Registers a document and opens its window, unregistering it if the window fails.
+fn spawn(app: &AppHandle, doc: Doc) -> Result<String> {
+    let label = format!("doc-{}", Uuid::new_v4());
+    let state = app.state::<Docs>();
+    state.lock().unwrap().insert(label.clone(), doc);
+    if let Err(e) = window(app, &label) {
+        state.lock().unwrap().remove(&label);
+        return Err(e);
+    }
+    Ok(label)
+}
+fn workspace_window(app: &AppHandle, root: &Path) -> Option<String> {
+    app.state::<Docs>()
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, d)| d.workspace.as_ref().is_some_and(|w| w.root == root))
+        .map(|(k, _)| k.clone())
+}
+fn attach(
+    app: &AppHandle,
+    label: &str,
+    root: PathBuf,
+) -> Result<(Arc<Workspace>, Debouncer<RecommendedWatcher>)> {
+    let ws = Arc::new(Workspace::open(root));
+    let handle = app.clone();
+    let key = label.to_owned();
+    let watcher = workspace::watch(ws.clone(), move |tree| {
+        let _ = handle.emit_to(key.as_str(), "tree-changed", tree);
+    })?;
+    Ok((ws, watcher))
+}
+/// Focuses the window for `root`, or opens a new workspace window for it.
+fn open_workspace_window(app: &AppHandle, root: &Path) -> Result<()> {
+    let root = canonical(root)?;
+    if !root.is_dir() {
+        return Err(format!("{} is not a folder", root.display()));
+    }
+    let _ = remember(&root);
+    if let Some(label) = workspace_window(app, &root) {
+        return focus(app, &label);
+    }
+    let label = format!("doc-{}", Uuid::new_v4());
+    let (ws, tree_watcher) = attach(app, &label, root)?;
+    let state = app.state::<Docs>();
+    state.lock().unwrap().insert(
+        label.clone(),
+        Doc {
+            workspace: Some(ws),
+            tree_watcher: Some(tree_watcher),
+            ..Default::default()
+        },
+    );
+    if let Err(e) = window(app, &label) {
+        state.lock().unwrap().remove(&label);
+        return Err(e);
+    }
+    Ok(())
+}
 fn open(app: &AppHandle, req: Request) -> Result<()> {
     let path = req.path.as_deref().map(canonical).transpose()?;
+    if let Some(dir) = path.as_ref().filter(|p| p.is_dir()) {
+        if req.port.is_some() {
+            return Err("--wait needs a file, not a folder".into());
+        }
+        return open_workspace_window(app, dir);
+    }
+    if path.is_none() && req.text.is_empty() && req.port.is_none() {
+        if let Some(last) = saved().recent.into_iter().find(|p| p.is_dir()) {
+            return open_workspace_window(app, &last);
+        }
+        spawn(
+            app,
+            Doc {
+                welcome: true,
+                ..Default::default()
+            },
+        )?;
+        return Ok(());
+    }
+    // A note inside an open workspace opens there, unless a tool is waiting on its window.
+    if let (Some(p), None) = (&path, req.port) {
+        if is_note(p) {
+            let state = app.state::<Docs>();
+            let target = state.lock().unwrap().iter().find_map(|(k, d)| {
+                let ws = d.workspace.as_ref()?;
+                ws.rel(p).map(|rel| (k.clone(), rel))
+            });
+            if let Some((label, rel)) = target {
+                if p.exists() {
+                    app.emit_to(label.as_str(), "open-note", rel).map_err(err)?;
+                    return focus(app, &label);
+                }
+            }
+        }
+    }
     let mut waits = req
         .port
         .map(|p| TcpStream::connect(("127.0.0.1", p)))
@@ -122,47 +291,30 @@ fn open(app: &AppHandle, req: Request) -> Result<()> {
         }
         doc.waits.extend(waits);
         drop(docs);
-        if let Some(w) = app.get_webview_window(&label) {
-            let _ = w.unminimize();
-            w.set_focus().map_err(err)?
-        }
-        return Ok(());
+        return focus(app, &label);
     }
-    let label = format!("doc-{}", Uuid::new_v4());
+    drop(docs);
     let text = match path.as_ref() {
         Some(p) if p.exists() => fs::read_to_string(p).map_err(err)?,
         _ => req.text,
     };
+    let label = format!("doc-{}", Uuid::new_v4());
     let watchers = path.as_deref().map(|p| watch(app, &label, p)).transpose()?;
-    docs.insert(
+    state.lock().unwrap().insert(
         label.clone(),
         Doc {
             buffer: Buffer {
                 path,
                 text,
-                version: 0,
+                ..Default::default()
             },
             watchers,
-            waits: Vec::new(),
+            ..Default::default()
         },
     );
-    drop(docs);
-    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
-        .title("Narra")
-        .inner_size(1000., 760.)
-        .min_inner_size(420., 320.)
-        .decorations(false);
-    // Debug builds only: expose the webview over the DevTools protocol for UI automation.
-    #[cfg(all(windows, debug_assertions))]
-    let builder = match std::env::var("NARRA_DEBUG_PORT") {
-        Ok(port) => builder.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
-        )),
-        Err(_) => builder,
-    };
-    if let Err(e) = builder.build() {
+    if let Err(e) = window(app, &label) {
         state.lock().unwrap().remove(&label);
-        return Err(err(e));
+        return Err(e);
     }
     if let Some(mut socket) = waits {
         socket.write_all(&[1]).map_err(err)?;
@@ -178,6 +330,16 @@ fn route(app: &AppHandle, id: Uuid) -> Result<()> {
     fs::remove_file(file).map_err(err)?;
     open(app, serde_json::from_slice(&data).map_err(err)?)
 }
+fn workspace_of(docs: &Docs, label: &str) -> Result<Arc<Workspace>> {
+    docs.lock()
+        .unwrap()
+        .get(label)
+        .ok_or("Window closed")?
+        .workspace
+        .clone()
+        .ok_or_else(|| "Open a folder first".into())
+}
+
 #[tauri::command]
 fn buffer(window: WebviewWindow, docs: State<Docs>) -> Result<Buffer> {
     Ok(docs
@@ -187,6 +349,216 @@ fn buffer(window: WebviewWindow, docs: State<Docs>) -> Result<Buffer> {
         .ok_or("Window closed")?
         .buffer
         .clone())
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Session {
+    root: Option<PathBuf>,
+    name: Option<String>,
+    welcome: bool,
+    recent: Vec<PathBuf>,
+    notes_home: Option<PathBuf>,
+}
+#[tauri::command]
+fn session(window: WebviewWindow, docs: State<Docs>) -> Result<Session> {
+    let map = docs.lock().unwrap();
+    let doc = map.get(window.label()).ok_or("Window closed")?;
+    let root = doc.workspace.as_ref().map(|w| w.root.clone());
+    Ok(Session {
+        name: root
+            .as_ref()
+            .and_then(|r| r.file_name())
+            .map(|n| n.to_string_lossy().into_owned()),
+        root,
+        welcome: doc.welcome,
+        recent: saved().recent.into_iter().filter(|p| p.is_dir()).collect(),
+        notes_home: dirs::home_dir().map(|h| h.join("Notes")),
+    })
+}
+#[tauri::command]
+async fn tree(window: WebviewWindow, docs: State<'_, Docs>) -> Result<Tree> {
+    Ok(workspace_of(&docs, window.label())?.tree())
+}
+#[tauri::command]
+async fn find(window: WebviewWindow, docs: State<'_, Docs>, query: String) -> Result<Vec<Hit>> {
+    Ok(workspace_of(&docs, window.label())?.find(&query))
+}
+// File-system commands are async so Tauri runs them off the main thread: a slow disk or
+// the shell's Recycle Bin call must never freeze the window.
+
+/// Swaps the window's note in place. `None` leaves the workspace with no note open.
+#[tauri::command]
+async fn open_note(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    rel: Option<String>,
+) -> Result<Buffer> {
+    let label = window.label();
+    let ws = workspace_of(&docs, label)?;
+    let path = rel.as_deref().map(|r| ws.abs(r)).transpose()?;
+    let path = path.as_deref().map(canonical).transpose()?;
+    let app = window.app_handle();
+    let mut map = docs.lock().unwrap();
+    if let Some(p) = &path {
+        if let Some(other) = map
+            .iter()
+            .find(|(k, d)| k.as_str() != label && d.buffer.path.as_ref() == Some(p))
+            .map(|(k, _)| k.clone())
+        {
+            drop(map);
+            focus(app, &other)?;
+            return Err("That note is open in another window".into());
+        }
+    }
+    let text = match &path {
+        Some(p) => fs::read_to_string(p).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => "That note no longer exists".to_owned(),
+            io::ErrorKind::InvalidData => "That file isn't UTF-8 text".to_owned(),
+            _ => e.to_string(),
+        })?,
+        None => String::new(),
+    };
+    let watcher = path.as_deref().map(|p| watch(app, label, p)).transpose()?;
+    let doc = map.get_mut(label).ok_or("Window closed")?;
+    doc.buffer = Buffer {
+        rel: path.as_deref().and_then(|p| ws.rel(p)),
+        path,
+        text,
+        version: doc.buffer.version + 1,
+    };
+    doc.watchers = watcher;
+    Ok(doc.buffer.clone())
+}
+#[derive(Serialize)]
+struct Changed {
+    rel: String,
+    tree: Tree,
+}
+#[tauri::command]
+async fn create_note(window: WebviewWindow, docs: State<'_, Docs>, rel: String) -> Result<Changed> {
+    let ws = workspace_of(&docs, window.label())?;
+    let rel = ws.create_note(&rel)?;
+    Ok(Changed {
+        rel,
+        tree: ws.tree(),
+    })
+}
+#[tauri::command]
+async fn create_folder(window: WebviewWindow, docs: State<'_, Docs>, rel: String) -> Result<Tree> {
+    let ws = workspace_of(&docs, window.label())?;
+    ws.create_folder(&rel)?;
+    Ok(ws.tree())
+}
+/// Renames or moves a note or folder, retargeting every window whose note moved with it.
+#[tauri::command]
+async fn rename_entry(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    from: String,
+    to: String,
+) -> Result<Changed> {
+    let ws = workspace_of(&docs, window.label())?;
+    let (source, target, rel) = ws.rename(&from, &to)?;
+    let app = window.app_handle();
+    let mut map = docs.lock().unwrap();
+    for (label, doc) in map.iter_mut() {
+        let Some(old) = doc.buffer.path.clone() else {
+            continue;
+        };
+        let Ok(rest) = old.strip_prefix(&source) else {
+            continue;
+        };
+        let moved = if rest.as_os_str().is_empty() {
+            target.clone()
+        } else {
+            target.join(rest)
+        };
+        doc.watchers = watch(app, label, &moved).ok();
+        doc.buffer.rel = doc.workspace.as_ref().and_then(|w| w.rel(&moved));
+        doc.buffer.path = Some(moved);
+        let _ = app.emit_to(label.as_str(), "moved", &doc.buffer);
+    }
+    Ok(Changed {
+        rel,
+        tree: ws.tree(),
+    })
+}
+#[tauri::command]
+async fn trash_entry(window: WebviewWindow, docs: State<'_, Docs>, rel: String) -> Result<Tree> {
+    let ws = workspace_of(&docs, window.label())?;
+    ws.trash(&rel)?;
+    Ok(ws.tree())
+}
+#[tauri::command]
+async fn reveal_entry(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    rel: Option<String>,
+) -> Result<()> {
+    let ws = workspace_of(&docs, window.label())?;
+    let path = match rel {
+        Some(r) => ws.abs(&r)?,
+        None => ws.root.clone(),
+    };
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(err)
+}
+const WELCOME_NOTE: &str = "# Welcome to Narra
+
+This folder is your workspace. Every note is a plain Markdown file you can open anywhere.
+
+- **Ctrl+N** creates a note, **Ctrl+O** finds one by name
+- **Ctrl+\\\\** shows or hides the sidebar
+- **Alt+←** and **Alt+→** go back and forward
+- **Ctrl+P** lists every command, **Ctrl+M** finds math symbols
+
+Notes save themselves as you type. Delete this one whenever you like.
+";
+/// Opens a folder as a workspace. With `here`, an empty welcome window becomes the
+/// workspace instead of opening another window; the return value says whether it did.
+#[tauri::command]
+async fn open_workspace(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    path: Option<PathBuf>,
+    here: bool,
+) -> Result<bool> {
+    let app = window.app_handle();
+    let root = match path {
+        Some(p) => p,
+        None => {
+            let dir = dirs::home_dir()
+                .ok_or("Home directory unavailable")?
+                .join("Notes");
+            let fresh = !dir.exists();
+            fs::create_dir_all(&dir).map_err(err)?;
+            if fresh {
+                atomic(&dir.join("Welcome to Narra.md"), WELCOME_NOTE)?;
+            }
+            dir
+        }
+    };
+    let root = canonical(&root)?;
+    if !root.is_dir() {
+        return Err(format!("{} is not a folder", root.display()));
+    }
+    let label = window.label().to_owned();
+    let convert = here && workspace_window(app, &root).is_none() && {
+        let map = docs.lock().unwrap();
+        map.get(&label)
+            .is_some_and(|d| d.workspace.is_none() && d.buffer.path.is_none())
+    };
+    if !convert {
+        open_workspace_window(app, &root)?;
+        return Ok(false);
+    }
+    let _ = remember(&root);
+    let (ws, tree_watcher) = attach(app, &label, root)?;
+    let mut map = docs.lock().unwrap();
+    let doc = map.get_mut(&label).ok_or("Window closed")?;
+    doc.workspace = Some(ws);
+    doc.tree_watcher = Some(tree_watcher);
+    doc.welcome = false;
+    Ok(true)
 }
 #[tauri::command]
 fn save(
@@ -232,6 +604,7 @@ fn save(
         }
     }
     doc.buffer = Buffer {
+        rel: doc.workspace.as_ref().and_then(|w| w.rel(&target)),
         path: Some(target),
         text,
         version: version + 1,
@@ -267,10 +640,12 @@ fn configure(app: AppHandle, value: serde_json::Value) -> Result<()> {
 }
 #[tauri::command]
 async fn open_config(app: AppHandle) -> Result<()> {
+    let root = home()?;
+    fs::create_dir_all(&root).map_err(err)?;
     open(
         &app,
         Request {
-            path: Some(home()?.join("config.json")),
+            path: Some(root.join("config.json")),
             text: String::new(),
             port: None,
         },
@@ -297,6 +672,16 @@ fn run() -> Result<()> {
             .manage(Docs::default())
             .invoke_handler(tauri::generate_handler![
                 buffer,
+                session,
+                tree,
+                find,
+                open_note,
+                create_note,
+                create_folder,
+                rename_entry,
+                trash_entry,
+                reveal_entry,
+                open_workspace,
                 save,
                 list_system_fonts,
                 config,
@@ -324,13 +709,14 @@ fn run() -> Result<()> {
         .map_err(err)?;
     if let Some(p) = &path {
         let p = canonical(p)?;
-        if p.exists() {
+        if p.is_file() {
             fs::File::open(p).map_err(err)?;
         }
     }
     let mut text = String::new();
     if !io::stdin().is_terminal() {
-        io::stdin().read_to_string(&mut text).map_err(err)?;
+        // A launch from a shortcut has no usable stdin; treat that like an empty pipe.
+        let _ = io::stdin().read_to_string(&mut text);
     }
     let listener = args
         .wait
@@ -375,6 +761,9 @@ fn run() -> Result<()> {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         };
+        // On Windows an accepted socket inherits the listener's non-blocking mode, which made
+        // the acknowledgement read fail with WouldBlock whenever the window took time to open.
+        stream.set_nonblocking(false).map_err(err)?;
         stream
             .read_exact(&mut [0])
             .map_err(|_| "The requested document could not be opened".to_owned())?;

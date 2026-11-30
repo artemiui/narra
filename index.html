@@ -6,12 +6,20 @@
     <title>Narra</title>
   </head>
   <body>
-    <header data-tauri-drag-region>
-      <span id="name">Untitled</span>
-      <nav aria-label="Window controls"></nav>
-    </header>
-    <main aria-label="Writing canvas"></main>
+    <aside id="sidebar" aria-label="Workspace" hidden></aside>
+    <div id="pane">
+      <header data-tauri-drag-region>
+        <button id="side-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (Ctrl+\)" hidden>
+          <svg viewBox="0 0 14 14"><path d="M1.5 2.5h11v9h-11zM5 2.5v9" /></svg>
+        </button>
+        <span id="name">Untitled</span>
+        <nav aria-label="Window controls"></nav>
+      </header>
+      <main aria-label="Writing canvas"></main>
+      <section id="blank" hidden></section>
+    </div>
     <dialog aria-labelledby="heading"><section id="panel"></section></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
     <article id="print"></article>
     <script type="module" src="/src/main.ts"></script>
   </body>

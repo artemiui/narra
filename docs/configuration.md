@@ -72,3 +72,11 @@ Use Open raw config.json in the Preferences footer or its command-palette entry.
 The raw configuration file may start as an empty buffer if it has never been created. Insert a valid JSON object, such as the example above, before saving.
 
 Reset defaults restores the complete default settings object and persists it. If an invalid configuration prevents the intended appearance, use this action or replace the file with valid JSON and reopen the application. Startup currently falls back to defaults when the native configuration command fails.
+
+## Application state
+
+Narra keeps its recent workspaces in `~/.narra/state.json`, most recent first. Plain `narra` reopens the first one that still exists. Deleting the file only clears that list.
+
+The webview's local storage remembers per-workspace interface state: whether the sidebar is open, its width, which folders are expanded, and the last open note. It also remembers recently used palette commands. None of this is written into your notes folder.
+
+Set the `NARRA_HOME` environment variable to keep configuration, state and launch files somewhere other than `~/.narra`, for example a disposable folder while testing.

@@ -1,6 +1,37 @@
 # User guide
 
-## Open a document
+## Workspaces
+
+A workspace is a folder of notes. Every note is a plain Markdown file (`.md` or `.markdown`), and subfolders appear as folders in the sidebar.
+
+```sh
+narra ~/notes
+narra
+```
+
+Passing a folder opens it as a workspace. Running `narra` with no path and no piped text reopens the most recent workspace. The first time, it shows a welcome screen that can open any folder, create `~/Notes` with a short getting-started note, or start a scratchpad. Each workspace has one window, and opening the same folder again focuses it. Choose File: Open Folder… in Ctrl+P to switch folders from any window.
+
+Hidden files and folders (names starting with a dot), `node_modules` and anything matched by the folder's `.gitignore` are left out. Changes made by other programs, such as a sync client or another editor, appear in the sidebar automatically.
+
+### Moving between notes
+
+Notes swap in place inside the workspace window. Narra remembers each recently visited note's cursor, scroll position and undo history, and reopens the last note you used when the workspace opens again.
+
+- **Ctrl+O** opens the finder. With nothing typed it lists notes by most recent edit, so Ctrl+O then Enter returns to the previous note. Typing matches names and folders fuzzily, as in `lec4` for `physics/lecture-04`. Enter opens the highlighted note. When nothing matches exactly, the list offers to create the typed name, and Shift+Enter always creates it. Include folders in the name, as in `physics/lecture-05`, to create them too.
+- **Alt+←** and **Alt+→** go back and forward through visited notes. The mouse's side buttons do the same.
+- **Ctrl+\\** shows or hides the sidebar. The sidebar remembers whether it was open, its width (drag its edge, double-click to reset) and which folders were expanded.
+
+### Organizing notes
+
+- **Ctrl+N** creates a note in the open note's folder and asks for its name in the sidebar. Press Enter, or Enter on an empty name for "Untitled".
+- **F2** renames the open note, or the focused sidebar item. A new name with slashes moves the item into those folders.
+- **Drag** a note or folder onto a folder, or onto empty space for the top level, to move it. Hovering over a closed folder while dragging opens it.
+- **Delete** in the sidebar moves the item to the Recycle Bin (Trash on Linux) after asking.
+- **Right-click** an item for New note, New folder, Rename, Show in File Explorer and Move to Recycle Bin.
+
+With the sidebar focused (Ctrl+Shift+E or a click), Up and Down move, Right expands a folder or enters it, Left collapses it or goes to its parent, Enter opens, and Escape returns to the editor.
+
+## Open a single file
 
 ```sh
 narra notes.md
@@ -12,11 +43,11 @@ narra -w message.md
 
 Paths are resolved relative to the invoking terminal's working directory. An existing file loads into a window. A missing file opens an empty buffer bound to its path, then saves after editing. The parent directory must already exist.
 
-Launching without a path opens an untitled scratchpad. Ctrl+S prompts for a destination. Closing a scratchpad without saving discards its contents.
+A file outside any open workspace gets its own window without a sidebar. A Markdown file inside an open workspace opens in that workspace's window instead. The welcome screen's "Write without a folder" and piped text open an untitled scratchpad. Ctrl+S prompts for a destination, and closing a scratchpad without saving discards its contents.
 
-The launcher normally returns control to the shell after starting the GUI process. The intended duplicate-file behavior focuses an existing window for the canonical path. Different files receive separate windows.
+The launcher normally returns control to the shell after starting the GUI process. Opening a file that is already open focuses its window. Different files receive separate windows.
 
-With `--wait`, the invoking process stays attached until the associated document window closes. Multiple waiting invocations for one document are tied to that window.
+With `--wait`, the invoking process stays attached until the associated document window closes, and the file always gets its own window. Multiple waiting invocations for one document are tied to that window.
 
 ```sh
 git config core.editor "narra --wait"
@@ -43,8 +74,14 @@ Files are written using a temporary file in the destination directory followed b
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+P | Open action and structure palette |
-| Ctrl+O | Open symbol dictionary |
+| Ctrl+P | Open action and structure palette, with shortcuts listed |
+| Ctrl+O | Find or create a note (workspaces), or choose a folder |
+| Ctrl+N | New note in the current folder |
+| Ctrl+\ | Show or hide the sidebar |
+| Ctrl+Shift+E | Focus the sidebar |
+| Alt+← / Alt+→ | Back / forward through visited notes |
+| F2 | Rename the open note |
+| Ctrl+M | Open symbol dictionary |
 | Ctrl+, | Open Preferences |
 | Ctrl+S | Save or choose a scratchpad destination |
 | Ctrl+= or Ctrl++ | Increase text size |
@@ -66,7 +103,7 @@ Headings (all six levels and underlined setext headings), emphasis, inline and f
 
 Use the live-preview command in Ctrl+P to switch to raw source. Preferences can also set raw source mode. The editor provides list and blockquote continuation on Enter. Press Enter on an empty prefixed line to leave that list or quote.
 
-Narra keeps one document in each window. Document navigation happens through the terminal. Task checkboxes, custom LaTeX macro preambles and split editor panes are outside the specified feature set.
+Each window shows one note at a time. Task checkboxes, custom LaTeX macro preambles and split editor panes are outside the specified feature set.
 
 ## Math
 
@@ -74,7 +111,7 @@ Use `$x^2$` for inline math and a pair of `$$` delimiters for display math. Movi
 
 Typing a dollar sign inserts a closing dollar sign. Typing a second dollar sign between the pair creates a multiline display block. Parentheses, brackets, braces, asterisks and backticks also receive closing pairs.
 
-Ctrl+O searches individual symbols by name, category or LaTeX. Inserting outside a math range wraps the symbol in dollar delimiters. Inserting inside a math range adds the LaTeX directly.
+Ctrl+M searches individual symbols by name, category or LaTeX. Inserting outside a math range wraps the symbol in dollar delimiters. Inserting inside a math range adds the LaTeX directly.
 
 Ctrl+P provides fractions, roots, powers, subscripts, calculus templates, matrices, cases and aligned equations. Selected text fills the first template field. Use Tab to reach subsequent fields.
 

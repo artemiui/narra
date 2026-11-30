@@ -48,10 +48,22 @@ Move the cursor outside the equation and confirm that raw source mode is disable
 
 The command opens the platform printing flow. Select the operating system's PDF destination where available. Browser preview and native webviews can offer different print behavior.
 
+## A note or folder is missing from the sidebar
+
+The sidebar lists `.md` and `.markdown` files only. It skips hidden entries (names starting with a dot), `node_modules` and anything matched by the workspace's `.gitignore`. Files that other programs add appear automatically within a moment of being written.
+
+## "That note is open in another window"
+
+A note can be open in only one window at a time. Narra focuses the window that has it, often a single-file window opened from the terminal. Close that window to open the note in the workspace.
+
+## `--wait` returns immediately with "The requested document could not be opened"
+
+Builds before the workspace release had a race on Windows. The launcher's acknowledgement socket was left non-blocking, so the read failed whenever the window took longer to open than the launcher took to read. Rebuild from the current source.
+
 ## Current verification limits
 
-Frontend TypeScript checks, production bundling and Windows Rust compilation have succeeded. A later native smoke test failed during the deferred-file-creation check and reported that the requested document could not be opened. Its root cause remains unresolved.
+Frontend TypeScript checks, production bundling, Windows Rust compilation and the workspace index unit tests (`cargo test`) pass. On Windows, scripted UI automation of the debug build has exercised workspaces, the finder, history, note creation, rename, move, delete, external changes, the welcome and empty screens, launch routing, deferred file creation and `--wait`.
 
-Native file routing, waiting, external reload, printing and Linux behavior therefore need end-to-end verification. The startup, frame-time and memory targets have not been benchmarked.
+Printing, Linux behavior and production bundles still need end-to-end verification. The startup, frame-time and memory targets have not been benchmarked.
 
 When reporting a problem, include the operating system, application version or commit, launch command, relevant error text and minimal disposable input that reproduces it.

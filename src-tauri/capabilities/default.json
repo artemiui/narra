@@ -1,6 +1,8 @@
 {
   "identifier": "editor",
-  "windows": ["doc-*"],
+  "windows": [
+    "doc-*"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
@@ -8,6 +10,7 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-destroy",
-    "dialog:allow-save"
+    "dialog:allow-save",
+    "dialog:allow-open"
   ]
 }

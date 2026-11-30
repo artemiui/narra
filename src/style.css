@@ -14,6 +14,17 @@
 }
 body {
   margin: 0;
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+}
+[hidden] {
+  display: none !important;
+}
+#pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
 }
 button,
 input,
@@ -46,7 +57,7 @@ header {
   transition: opacity 100ms ease-out;
   user-select: none;
 }
-header span {
+#name {
   pointer-events: none;
 }
 .writing header {
@@ -68,11 +79,26 @@ nav button {
 nav button:hover {
   background: var(--edge);
 }
-nav svg {
+header svg {
   width: 12px;
   height: 12px;
   stroke: currentColor;
   fill: none;
+}
+#side-toggle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 42px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+}
+#side-toggle:hover {
+  background: var(--edge);
+}
+.crumb {
+  color: var(--muted);
 }
 main,
 .cm-editor {
@@ -203,6 +229,8 @@ kbd {
 dialog {
   width: min(540px, calc(100% - 32px));
   max-height: 80dvh;
+  /* Anchored near the top so the box doesn't jump as result counts change. */
+  margin: 12dvh auto auto;
   padding: 22px;
   border: 1px solid var(--edge);
   border-radius: 12px;
@@ -252,6 +280,9 @@ h1 {
   width: 100%;
   padding: 12px;
 }
+#search::-webkit-search-cancel-button {
+  display: none;
+}
 .results,
 .prefs {
   max-height: 50vh;
@@ -259,6 +290,11 @@ h1 {
 }
 .results {
   margin-top: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.cm-placeholder {
+  color: var(--muted);
 }
 .results button {
   width: 100%;
@@ -276,6 +312,29 @@ h1 {
 .results small {
   display: block;
   font-size: 11px;
+  color: var(--muted);
+}
+.results .label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.results mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+}
+.results .hint {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.results .none {
+  margin: 0;
+  padding: 9px;
+  color: var(--muted);
 }
 .results code {
   margin-left: auto;
@@ -316,14 +375,312 @@ footer button {
   padding: 6px;
   font-size: 12px;
 }
+/* Sidebar */
+#sidebar {
+  position: relative;
+  flex: none;
+  width: var(--side, 248px);
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  border-inline-end: 1px solid var(--edge);
+  font-size: 13.5px;
+  user-select: none;
+}
+.side-head {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 16px;
+}
+.side-head strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.icon:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#tree {
+  flex: 1;
+  overflow: auto;
+  padding: 2px 8px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+#tree:hover {
+  scrollbar-color: var(--edge) transparent;
+}
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px 0 calc(22px + var(--depth) * 14px);
+  border-radius: 6px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--ink) 82%, var(--paper));
+}
+.row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chev {
+  position: absolute;
+  left: calc(5px + var(--depth) * 14px);
+  top: 7px;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 120ms ease-out;
+}
+.row[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+.row:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+  font-weight: 500;
+}
+.row:focus {
+  outline: none;
+}
+.row:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 50%, transparent);
+}
+.row.drop,
+#tree.drop {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.row.editing input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  margin-left: -7px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent);
+  border-radius: 4px;
+  background: var(--paper);
+  outline: none;
+}
+.side-empty {
+  margin: 10px 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 3;
+}
+.resize:hover,
+.resize:active {
+  background: linear-gradient(var(--edge), var(--edge)) center / 2px 100% no-repeat;
+}
+@media (max-width: 640px) {
+  #sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 4;
+    box-shadow: 8px 0 24px rgb(0 0 0 / 0.12);
+  }
+}
+/* Welcome and empty workspace */
+#blank {
+  position: absolute;
+  inset: 40px 0 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow: auto;
+}
+.blank-inner {
+  width: min(420px, 100%);
+  margin-bottom: 8vh;
+}
+.blank-inner h1 {
+  font: 600 30px/1.2 var(--body);
+  letter-spacing: -0.02em;
+  margin: 0 0 6px;
+}
+.blank-inner p {
+  margin: 0 0 22px;
+  font-size: 14.5px;
+  color: color-mix(in srgb, var(--ink) 65%, var(--paper));
+}
+.blank-inner .lede {
+  margin-bottom: 12px;
+  font: 500 17px/1.4 var(--body);
+  color: var(--ink);
+}
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 14px;
+}
+.choices button:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.choices button:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 45%, transparent);
+}
+.choices small {
+  min-width: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.choices kbd,
+.menu kbd {
+  flex: none;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--muted);
+}
+.choices kbd {
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+/* Context menu */
+.menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 210px;
+  padding: 4px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow:
+    0 10px 30px rgb(0 0 0 / 0.12),
+    0 2px 6px rgb(0 0 0 / 0.06);
+  font-size: 13px;
+}
+.menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  text-align: left;
+}
+.menu button:focus {
+  outline: none;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.menu [role="separator"] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--edge);
+}
+/* Status toast */
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 20;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13px;
+  opacity: 0;
+  transform: translate(-50%, 6px);
+  pointer-events: none;
+  transition:
+    opacity 160ms ease-out,
+    transform 160ms ease-out;
+}
+#toast.shown {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.primary,
+.quiet {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+.quiet {
+  border: 1px solid var(--edge);
+}
 #print {
   display: none;
 }
 @media print {
   header,
   main,
-  dialog {
+  dialog,
+  #sidebar,
+  #blank,
+  #toast,
+  .menu {
     display: none !important;
+  }
+  body {
+    display: block;
+    height: auto;
+    overflow: visible;
   }
   #print {
     display: block;
