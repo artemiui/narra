@@ -1,6 +1,9 @@
 # Narra
 
-A fast, keyboard-native Markdown and LaTeX notes app for Windows and Linux. Notes are plain `.md` files in a folder you choose. Rust indexes, searches and watches the folder, so the editor stays quick however many notes you keep. It also works as a single-file editor from the terminal, alongside nvim or as your git editor.
+A keyboard-native, single-file Markdown and LaTeX editor for Windows and Linux. Can be used in tandem with nvim as frontend. The faster, less electric, cleaner way.
+
+<img width="1920" height="1080" alt="typing" src="https://github.com/user-attachments/assets/7c17d6d7-1c87-42e8-83a0-c830a13e86b7" />
+Typing on Narra.
 
 ## Install from source
 
