@@ -52,6 +52,10 @@ The command opens the platform printing flow. Select the operating system's PDF 
 
 The sidebar lists `.md` and `.markdown` files only. It skips hidden entries (names starting with a dot), `node_modules` and anything matched by the workspace's `.gitignore`. Files that other programs add appear automatically within a moment of being written.
 
+## A preview card shows only the address
+
+The site may block metadata fetches, the page may need a sign-in, or the address is on your local network, which is never fetched. Failed fetches are retried after a week. Delete `~/.narra/cache/previews` to retry sooner, or turn previews off in Preferences.
+
 ## A link shows as missing although the note exists
 
 Link names ignore case and the `.md` extension, but not other differences such as spaces versus hyphens. Links inside code spans and fenced code blocks are not links. If two notes share a name, add the folder, as in `[[physics/notes]]`, to choose one.
@@ -66,7 +70,7 @@ Builds before the workspace release had a race on Windows. The launcher's acknow
 
 ## Current verification limits
 
-Frontend TypeScript checks, production bundling, Windows Rust compilation and the workspace index unit tests (`cargo test`) pass. On Windows, scripted UI automation of the debug build has exercised workspaces, the finder, history, note creation, rename, move, delete, external changes, the welcome and empty screens, launch routing, deferred file creation, `--wait`, wiki-link rendering, following and completion, backlinks, link rewriting on rename, full-text search and the outline.
+Frontend TypeScript checks, production bundling, Windows Rust compilation and the workspace index unit tests (`cargo test`) pass. On Windows, scripted UI automation of the debug build has exercised workspaces, the finder, history, note creation, rename, move, delete, external changes, the welcome and empty screens, launch routing, deferred file creation, `--wait`, wiki-link rendering, following and completion, backlinks, link rewriting on rename, full-text search, the outline, images, pasted attachments, link handling, preview cards (with live YouTube and GitHub fetches) and the memory and CPU monitor.
 
 Printing, Linux behavior and production bundles still need end-to-end verification. The startup, frame-time and memory targets have not been benchmarked.
 

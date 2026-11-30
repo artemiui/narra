@@ -146,6 +146,7 @@ const markNames: Record<string, string> = {
   FencedCode: "code",
   Blockquote: "quote",
   HorizontalRule: "divider",
+  Strikethrough: "strike",
 };
 function markdownMarks(view: EditorView) {
   const ranges: import("@codemirror/state").Range<Decoration>[] = [],
@@ -198,7 +199,7 @@ function markdownMarks(view: EditorView) {
               n.to + (doc.sliceString(n.to, n.to + 1) === " " ? 1 : 0),
             ),
           );
-        if (["EmphasisMark", "CodeMark"].includes(n.name))
+        if (["EmphasisMark", "CodeMark", "StrikethroughMark"].includes(n.name))
           ranges.push(Decoration.replace({}).range(n.from, n.to));
         if (n.name === "HorizontalRule")
           ranges.push(Decoration.line({ class: "rule" }).range(line.from));

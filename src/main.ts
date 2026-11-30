@@ -1,7 +1,7 @@
 import { EditorState, Compartment, Transaction } from "@codemirror/state";
 import { EditorView, keymap, drawSelection, placeholder } from "@codemirror/view";
 import { history, historyKeymap, defaultKeymap } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -19,6 +19,8 @@ import { Sidebar, memory } from "./sidebar";
 import { closeMenu } from "./menu";
 import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost } from "./links";
 import { syntaxTree } from "@codemirror/language";
+import { media, mediaPreview, type MediaHost } from "./media";
+import markSvg from "../brand/narra-mark.svg?raw";
 
 const dialog = document.querySelector("dialog")!,
   panel = document.querySelector<HTMLElement>("#panel")!,
@@ -114,12 +116,39 @@ function label() {
   title.append(name);
   document.title = [dirty + name, session.name, "Narra"].filter(Boolean).join(" — ");
 }
+// ── Resource monitor: Narra's memory and CPU, sampled every 2 s while visible ──
+const usageEl = document.querySelector<HTMLElement>("#usage")!;
+let usageRun = 0;
+const megabytes = (bytes: number) =>
+  bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB";
+function monitor() {
+  const run = ++usageRun;
+  usageEl.hidden = !native || !p.monitor;
+  if (usageEl.hidden || document.hidden) return;
+  api
+    .usage()
+    .then((u) => {
+      if (run !== usageRun) return;
+      usageEl.textContent = `Narra ${megabytes(u.memory)} · CPU ${u.cpu.toFixed(1)}%`;
+      usageEl.title =
+        `Only Narra is counted, never other apps: ${megabytes(u.memory)} across its ${u.processes} processes ` +
+        `(${megabytes(u.coreMemory)} in the core, the rest in its web view), using ${u.cpu.toFixed(1)}% of the CPU.`;
+    })
+    .catch(() => (usageEl.hidden = true))
+    .finally(() => {
+      if (run === usageRun) window.setTimeout(() => run === usageRun && monitor(), 2000);
+    });
+}
+document.addEventListener("visibilitychange", monitor);
 function apply(delta: Partial<Pref>, persist = true) {
-  const previous = p.raw;
+  const previous = p.raw,
+    fetching = p.previews;
   Object.assign(p, readPreferences({ ...p, ...delta }));
   appearance(p);
   if (view && previous !== p.raw)
     view.dispatch({ effects: mode.reconfigure(live()) });
+  if (view && fetching !== p.previews) view.dispatch({ effects: refreshLinks.of(null) });
+  if (usageEl.hidden === p.monitor) monitor();
   if (persist) {
     const value = { ...p };
     prefsQueue = prefsQueue
@@ -272,7 +301,9 @@ function screen(kind: "welcome" | "empty" | null, focus = true) {
   list.className = "choices";
   if (kind === "welcome") {
     const h = document.createElement("h1");
-    h.textContent = "Narra";
+    h.className = "brand";
+    h.setAttribute("aria-label", "Narra");
+    h.innerHTML = markSvg + '<span aria-hidden="true">NARRA</span>';
     const intro = document.createElement("p");
     intro.textContent = "Notes are plain Markdown files in a folder you choose.";
     inner.append(h, intro);
@@ -381,13 +412,37 @@ const linkHost: LinkHost = {
   open: (note, line) => openNote(note).then(() => reveal(line)),
 };
 const linkView = linkPreview(linkHost);
-const live = () => (p.raw ? [] : [preview, linkView]);
+const dirname = (file: string) => file.replace(/[\\/][^\\/]*$/, "");
+const mediaHost: MediaHost = {
+  previews: () => p.previews,
+  noteDir: () => (path ? dirname(path) : null),
+  preview: (url) => api.linkPreview(url),
+  cachedImage: (url) => api.cachedImage(url),
+  openUrl: (url) => api.openUrl(url).catch(fail),
+  openRelative: (target) => {
+    const [file, heading] = target.split("#");
+    if (!session.root || !/\.(md|markdown)$/i.test(file)) return toast("Only links to notes open inside Narra");
+    const parts = rel ? split(rel).folder.split("/").filter(Boolean) : [];
+    for (const part of file.split("/")) {
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    }
+    return openNote(parts.join("/")).then(() => heading && jumpToHeading(heading)).catch(fail);
+  },
+  saveImage: (file) => api.saveAttachment(file),
+  linkFor: (note) => resolver(knownTree.notes).text(note, rel ?? ""),
+  fail,
+};
+const mediaView = mediaPreview(mediaHost);
+const live = () => (p.raw ? [] : [preview, linkView, mediaView]);
 const extensions = () => [
   history(),
-  markdown(),
+  // GitHub-flavored Markdown: autolinked URLs, ~~strikethrough~~, tables and task lists.
+  markdown({ base: markdownLanguage }),
   engine(() => p.expand),
   mode.of(live()),
   links(linkHost),
+  media(mediaHost),
   drawSelection(),
   EditorView.lineWrapping,
   placeholder("Start writing…"),
@@ -685,6 +740,7 @@ Object.assign(actions, {
     apply({ theme: ["True Dark", "Nordic Slate"].includes(p.theme) ? "Warm Paper" : "True Dark" }),
   "View: Toggle Live Preview / Raw Source Mode": () => apply({ raw: !p.raw }),
   "View: Toggle Typewriter Scroll": () => apply({ typewriter: !p.typewriter }),
+  "View: Toggle Memory and CPU Monitor": () => apply({ monitor: !p.monitor }),
   "Math: Toggle Live Keyword Auto-Expand": () => apply({ expand: !p.expand }),
   "Math: Symbol Dictionary": () => dictionary(),
   "Go: Outline": () => outline(),
@@ -815,6 +871,7 @@ async function start() {
   rel = b.rel;
   diskVersion = b.version;
   appearance(p);
+  monitor();
   view = new EditorView({ parent: document.querySelector("main")!, state: makeState(b.text) });
   label();
   if (session.root) {

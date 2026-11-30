@@ -1,4 +1,6 @@
 mod links;
+mod monitor;
+mod preview;
 mod workspace;
 
 use clap::Parser;
@@ -193,6 +195,8 @@ fn attach(
     label: &str,
     root: PathBuf,
 ) -> Result<(Arc<Workspace>, Debouncer<RecommendedWatcher>)> {
+    // Images in the workspace render through the asset protocol.
+    let _ = app.asset_protocol_scope().allow_directory(&root, true);
     let ws = Arc::new(Workspace::open(root));
     let handle = app.clone();
     let key = label.to_owned();
@@ -291,6 +295,9 @@ fn open(app: &AppHandle, req: Request) -> Result<()> {
     };
     let label = format!("doc-{}", Uuid::new_v4());
     let watchers = path.as_deref().map(|p| watch(app, &label, p)).transpose()?;
+    if let Some(dir) = path.as_deref().and_then(Path::parent) {
+        let _ = app.asset_protocol_scope().allow_directory(dir, true);
+    }
     state.lock().unwrap().insert(
         label.clone(),
         Doc {
@@ -627,6 +634,168 @@ fn save(
     };
     Ok(doc.buffer.clone())
 }
+/// Memory and CPU used by Narra's whole process tree, for the in-app monitor.
+#[tauri::command]
+async fn usage(monitor: State<'_, Mutex<monitor::Monitor>>) -> Result<monitor::Usage> {
+    monitor
+        .lock()
+        .unwrap()
+        .sample()
+        .ok_or_else(|| "Usage is unavailable on this system".into())
+}
+fn preview_cache() -> Result<PathBuf> {
+    Ok(home()?.join("cache").join("previews"))
+}
+/// Metadata and a cached thumbnail for a URL on a line of its own.
+#[tauri::command]
+async fn link_preview(url: String) -> Result<preview::Preview> {
+    let dir = preview_cache()?;
+    tauri::async_runtime::spawn_blocking(move || preview::preview(&dir, &url))
+        .await
+        .map_err(err)?
+}
+/// A remote image from a note, downloaded once into the cache.
+#[tauri::command]
+async fn cached_image(url: String) -> Result<PathBuf> {
+    let dir = preview_cache()?;
+    tauri::async_runtime::spawn_blocking(move || preview::image(&dir, &url))
+        .await
+        .map_err(err)?
+}
+/// Opens a web or mail link in the system's default handler.
+#[tauri::command]
+fn open_url(url: String) -> Result<()> {
+    let lower = url.trim().to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"]
+        .iter()
+        .any(|s| lower.starts_with(s))
+    {
+        return Err("Only web and mail links open from notes".into());
+    }
+    tauri_plugin_opener::open_url(url.trim(), None::<&str>).map_err(err)
+}
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+/// A file name safe on every platform, keeping letters, digits, dots, dashes and underscores.
+fn safe_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_alphanumeric() || matches!(c, '.' | '_' | '-') {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_matches(['-', '.']).to_owned();
+    if out.is_empty() {
+        "image".into()
+    } else {
+        out
+    }
+}
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    Some(match () {
+        _ if bytes.starts_with(b"\x89PNG") => "png",
+        _ if bytes.starts_with(&[0xFF, 0xD8]) => "jpg",
+        _ if bytes.starts_with(b"GIF8") => "gif",
+        _ if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" => "webp",
+        _ => return None,
+    })
+}
+/// The path from a note's folder to a file, with forward slashes, for a Markdown link.
+fn relative_link(from_dir: &Path, to: &Path) -> String {
+    let a: Vec<_> = from_dir.components().collect();
+    let b: Vec<_> = to.components().collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut parts = vec!["..".to_owned(); a.len() - common];
+    parts.extend(
+        b[common..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    parts.join("/")
+}
+/// Saves a pasted or dropped image beside the notes and returns its link from the open note.
+/// Workspaces keep images in `attachments/` at the root; single files in one next to them.
+#[tauri::command]
+async fn save_attachment(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected image bytes".into());
+    };
+    if bytes.len() > 50 << 20 {
+        return Err("Images over 50 MB aren't copied into notes".into());
+    }
+    let name = request
+        .headers()
+        .get("x-name")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .unwrap_or_default();
+    let (dir, note_dir) = {
+        let map = docs.lock().unwrap();
+        let doc = map.get(window.label()).ok_or("Window closed")?;
+        let note = doc
+            .buffer
+            .path
+            .as_ref()
+            .ok_or("Save this note before adding images")?;
+        let note_dir = note.parent().ok_or("Missing parent")?.to_path_buf();
+        let dir = match &doc.workspace {
+            Some(ws) => ws.root.join("attachments"),
+            None => note_dir.join("attachments"),
+        };
+        (dir, note_dir)
+    };
+    let mut file = safe_name(&name);
+    let has_ext = Path::new(&file).extension().is_some();
+    if !has_ext {
+        file.push('.');
+        file.push_str(sniff(bytes).unwrap_or("png"));
+    }
+    fs::create_dir_all(&dir).map_err(err)?;
+    let stem = Path::new(&file)
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let ext = Path::new(&file)
+        .extension()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut target = dir.join(&file);
+    for n in 2.. {
+        if !target.exists() {
+            break;
+        }
+        target = dir.join(format!("{stem}-{n}.{ext}"));
+    }
+    fs::write(&target, bytes).map_err(err)?;
+    let _ = window
+        .app_handle()
+        .asset_protocol_scope()
+        .allow_directory(&dir, true);
+    Ok(relative_link(&canonical(&note_dir)?, &canonical(&target)?))
+}
 #[tauri::command]
 async fn list_system_fonts() -> Result<Vec<String>> {
     let mut names = font_kit::source::SystemSource::new()
@@ -686,6 +855,7 @@ fn run() -> Result<()> {
             }))
             .plugin(tauri_plugin_dialog::init())
             .manage(Docs::default())
+            .manage(Mutex::new(monitor::Monitor::new()))
             .invoke_handler(tauri::generate_handler![
                 buffer,
                 session,
@@ -705,9 +875,18 @@ fn run() -> Result<()> {
                 list_system_fonts,
                 config,
                 configure,
-                open_config
+                open_config,
+                link_preview,
+                cached_image,
+                open_url,
+                save_attachment,
+                usage
             ])
             .setup(move |app| {
+                if let Ok(cache) = preview_cache() {
+                    let _ = std::fs::create_dir_all(&cache);
+                    let _ = app.asset_protocol_scope().allow_directory(&cache, true);
+                }
                 route(app.handle(), id).map_err(io::Error::other)?;
                 Ok(())
             })
@@ -794,5 +973,34 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("narra: {e}");
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_names_and_links() {
+        assert_eq!(
+            safe_name("Screenshot 2026-11-30 at 4.15 PM.png"),
+            "Screenshot-2026-11-30-at-4.15-PM.png"
+        );
+        assert_eq!(safe_name("../../evil?.png"), "evil-.png");
+        assert_eq!(safe_name("???"), "image");
+        assert_eq!(percent_decode("caf%C3%A9%20photo.png"), "café photo.png");
+        assert_eq!(percent_decode("100%"), "100%");
+        let root = Path::new("C:/notes");
+        assert_eq!(
+            relative_link(root, &root.join("attachments/a.png")),
+            "attachments/a.png"
+        );
+        assert_eq!(
+            relative_link(
+                &root.join("physics/lectures"),
+                &root.join("attachments/a.png")
+            ),
+            "../../attachments/a.png"
+        );
     }
 }

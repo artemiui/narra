@@ -23,6 +23,8 @@ export const defaults = {
   typewriter: false,
   expand: true,
   delay: 300,
+  previews: true,
+  monitor: true,
 };
 export type Pref = typeof defaults;
 export function readPreferences(input:unknown):Pref {
@@ -38,7 +40,7 @@ export function readPreferences(input:unknown):Pref {
     const v=values[k];if(typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v))result[k]=v;
   }
   for(const k of ["body","mono"] as const){const v=values[k];if(typeof v==="string")result[k]=v}
-  for(const k of ["raw","fade","expand","typewriter"] as const){const v=values[k];if(typeof v==="boolean")result[k]=v}
+  for(const k of ["raw","fade","expand","typewriter","previews","monitor"] as const){const v=values[k];if(typeof v==="boolean")result[k]=v}
   for(const [k,allowed] of Object.entries({theme:[...Object.keys(themes),"Custom"],caret:["Bar","Block","Underline"],blink:["Smooth","Standard","Solid"]}) as [("theme"|"caret"|"blink"),string[]][]){
     const v=values[k];if(typeof v==="string"&&allowed.includes(v))result[k]=v;
   }
@@ -169,6 +171,10 @@ export function settings(
   field("raw", "Raw source mode");
   field("expand", "Expand math keywords");
   field("delay", "Autosave delay (ms)", [100, 2000, 50]);
+  title("Links");
+  field("previews", "Show link previews and web images");
+  title("App");
+  field("monitor", "Show memory and CPU use");
   panel.querySelector<HTMLButtonElement>("#raw")!.onclick = raw;
   panel.querySelector<HTMLButtonElement>("#reset")!.onclick = () => {
     apply(defaults);

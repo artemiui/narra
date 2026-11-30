@@ -138,6 +138,22 @@ Renaming or moving a note or folder rewrites every link that pointed to it, keep
 
 Below the last line of a note, "Linked from" lists every note that links to it, with the linking sentence. Click an entry to open that note at the link.
 
+## Images, links and previews
+
+Paste or drop an image into a note. Narra copies it into `attachments/` at the workspace root, or into an `attachments` folder beside a single file, and inserts `![](attachments/…)`. Images render in place once the cursor leaves them, like math. Click an image to edit its Markdown. The `attachments` folder stays out of the sidebar unless it holds notes.
+
+`[text](https://…)` shows only its text. Ctrl+click opens web and mail links in your browser, and opens relative links to `.md` files as notes. Pasting a URL while text is selected turns the selection into a link. Bare URLs are links too. Narra reads GitHub-flavored Markdown, so `~~strikethrough~~`, tables and task lists parse as expected.
+
+A URL alone on its own line becomes a preview card: YouTube and Vimeo videos with their thumbnails, posts on X with their text, and other pages with their title, description and image. Click a card to open it, or use its Edit button to change the URL. The file still contains only the URL.
+
+Narra fetches each preview once and keeps it, with its thumbnail, in `~/.narra/cache/previews`, so cards and web images work offline afterwards. The editor never loads anything from the web directly. Addresses on your own machine or local network are never fetched. Turn off **Show link previews and web images** in Preferences to keep URLs as plain links and fetch nothing.
+
+Dragging a note from the sidebar into the text inserts a `[[link]]` to it.
+
+## Memory and CPU
+
+The title bar shows how much memory and CPU Narra is using, refreshed every two seconds while the window is visible. The figures cover the whole app, including the web view's helper processes, which hold most of the memory. Hover for the breakdown. Turn the readout off with **Show memory and CPU use** in Preferences, or View: Toggle Memory and CPU Monitor in Ctrl+P.
+
 ## Search and outline
 
 Ctrl+Shift+F searches the text of every note in the workspace as you type. A note matches when it contains every word you typed. Each matching line appears with the matches in bold and the note's location beneath. Searches ignore case unless you type a capital letter, and `"quoted words"` match as a phrase. Choosing a result opens the note with the match selected. Selected text pre-fills the search.

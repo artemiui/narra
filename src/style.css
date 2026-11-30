@@ -85,6 +85,17 @@ header svg {
   stroke: currentColor;
   fill: none;
 }
+#usage {
+  position: absolute;
+  top: 0;
+  right: 138px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
 #side-toggle {
   position: absolute;
   left: 0;
@@ -248,6 +259,159 @@ kbd {
 .mod .cm-wikilink {
   cursor: pointer;
   text-decoration-color: currentColor;
+}
+/* Markdown links, bare URLs and strikethrough */
+.cm-link {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent);
+}
+.mod .cm-link {
+  cursor: pointer;
+  text-decoration-color: currentColor;
+}
+.cm-link-syntax {
+  color: var(--muted);
+}
+.md-strike {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ink) 55%, transparent);
+  color: color-mix(in srgb, var(--ink) 65%, var(--paper));
+}
+/* Images */
+.cm-image {
+  display: block;
+  margin: 6px 0;
+}
+.cm-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  border-radius: 6px;
+}
+.cm-image-broken {
+  display: inline-block;
+  padding: 6px 10px;
+  border: 1px dashed var(--edge);
+  border-radius: 6px;
+  font: 13px "Segoe UI", system-ui, sans-serif;
+  color: var(--muted);
+}
+/* Link preview cards for a URL on its own line */
+.cm-embed {
+  position: relative;
+  display: flex;
+  max-width: min(100%, 560px);
+  margin: 4px 0;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 2.5%, var(--paper));
+  font: 13.5px/1.4 "Segoe UI", system-ui, sans-serif;
+  white-space: normal;
+  vertical-align: top;
+  cursor: pointer;
+}
+.cm-embed:hover {
+  border-color: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.cm-embed-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+}
+.cm-embed-site,
+.cm-embed-url {
+  font-size: 12px;
+  color: var(--muted);
+}
+.cm-embed-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-embed-title,
+.cm-embed-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.cm-embed-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.cm-embed-desc {
+  color: color-mix(in srgb, var(--ink) 70%, var(--paper));
+}
+.cm-embed-thumb {
+  position: relative;
+  flex: none;
+  width: 132px;
+  background: var(--edge);
+}
+.cm-embed-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cm-embed.video {
+  flex-direction: column;
+  max-width: min(100%, 480px);
+}
+.cm-embed.video .cm-embed-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+.cm-embed-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.62);
+}
+.cm-embed-play::after {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 16px;
+  border-style: solid;
+  border-width: 10px 0 10px 16px;
+  border-color: transparent transparent transparent #fff;
+}
+.cm-embed.post .cm-embed-text {
+  margin: 2px 0 4px;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.cm-embed.loading .cm-embed-body {
+  opacity: 0.7;
+}
+.cm-embed-edit {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--paper);
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.cm-embed:hover .cm-embed-edit,
+.cm-embed-edit:focus-visible {
+  opacity: 1;
 }
 /* Linked-from section at the end of a note */
 .backlinks {
@@ -650,6 +814,21 @@ footer button {
   font: 600 30px/1.2 var(--body);
   letter-spacing: -0.02em;
   margin: 0 0 6px;
+}
+/* The seed and a wide-spaced sans wordmark */
+.blank-inner h1.brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 18px;
+  font: 600 21px/1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0.42em;
+}
+.brand svg {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  color: var(--ink);
 }
 .blank-inner p {
   margin: 0 0 22px;

@@ -58,6 +58,11 @@ For waiting invocations, the launcher binds a loopback TCP listener. The GUI con
 | search | Full-text search across every note |
 | backlinks | Notes linking to a note, with the first mention's line |
 | headings | A note's headings, for `[[note#` completion |
+| link_preview | Cached metadata and thumbnail for a URL |
+| cached_image | A remote image downloaded once into the cache |
+| open_url | Open an http, https or mailto link in the system handler |
+| save_attachment | Save pasted or dropped image bytes (raw request body) and return the Markdown path |
+| usage | Memory and CPU of the app's whole process tree |
 
 The `disk-change` event carries an updated buffer to its window. The `preferences` event broadcasts configuration to open windows. `tree-changed` carries a workspace's new folder and note list after notes or folders appear, disappear or move. `open-note` asks a workspace window to show a note, and `moved` tells a window its note's path changed.
 
@@ -102,6 +107,18 @@ Measured on a generated 5,000-note, 10 MB workspace in a release build (`cargo t
 | Rename and rewrite links | ~40 ms |
 
 In the editor, wiki links are a view plugin inside the live-preview compartment, so raw mode shows plain text. Following links (Ctrl+click, Alt+Enter), completion and the backlinks block widget work in both modes. Completion activates on typing; bracket auto-pairing marks its edits as `input.type` for that reason. HTML and PDF export replace wiki links with their visible text.
+
+## Media, previews and the monitor
+
+`src/media.ts` renders `Image`, `Link`, `Autolink` and bare `URL` nodes from the GitHub-flavored Markdown parser. Images and preview cards are replacing widgets shown when the selection is elsewhere. Local images resolve against the open note's folder and load through Tauri's asset protocol, whose scope grows at runtime to each workspace root, each single file's folder and the preview cache. The content security policy allows images only from the app, `data:`, `blob:` and the asset protocol, so the webview never contacts other sites.
+
+`preview.rs` fetches with `ureq` on a blocking worker. YouTube and Vimeo use oEmbed. X posts use `publish.twitter.com/oembed`, reading the post text from its HTML without running X's script. Everything else reads OpenGraph and Twitter card tags. Thumbnails and remote note images are downloaded into `~/.narra/cache/previews`, keyed by an FNV-1a hash of the URL. Failures are cached and retried after a week. Hosts on loopback, private or link-local addresses, `.local` names and IPv6 literals are never fetched.
+
+`monitor.rs` uses `sysinfo` to find every descendant of the app process every 10 s and refreshes only those in between. Memory is the sum of resident memory across the tree, and CPU is divided by the logical core count, as Task Manager shows it.
+
+## Brand
+
+`brand/narra-icon.svg` is the app icon: a pixel-art seedling on a 32 × 32 grid. `brand/narra-mark.svg` is the bare mark in `currentColor`. `src-tauri/icons/` is generated with `npx tauri icon brand/narra-icon.svg`, except the 16 px image in `icon.ico`, which is drawn by hand so the eyes stay legible.
 
 ## Note switching
 

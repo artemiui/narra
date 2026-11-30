@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Backlink } from "./links";
+import type { Preview } from "./media";
 
 export const native = isTauri();
 
@@ -20,6 +21,7 @@ export type Session = {
   notesHome: string | null;
 };
 type Changed = { rel: string; tree: Tree; updated: number };
+export type Usage = { memory: number; coreMemory: number; cpu: number; processes: number };
 export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
 
 export const api = {
@@ -38,6 +40,15 @@ export const api = {
   reveal: (rel: string | null) => invoke<void>("reveal_entry", { rel }),
   openWorkspace: (path: string | null, here: boolean) =>
     invoke<boolean>("open_workspace", { path, here }),
+  linkPreview: (url: string) => invoke<Preview>("link_preview", { url }),
+  cachedImage: (url: string) => invoke<string>("cached_image", { url }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  usage: () => invoke<Usage>("usage"),
+  /** Sends the image's bytes as the raw request body; the name travels in a header. */
+  saveAttachment: async (file: File) =>
+    invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), {
+      headers: { "x-name": encodeURIComponent(file.name) },
+    }),
 };
 
 /** "physics/lecture-04.md" → { folder: "physics", name: "lecture-04" } */

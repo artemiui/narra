@@ -25,6 +25,8 @@ Desktop configuration lives at `~/.narra/config.json`, normally `C:\Users\<user>
 | typewriter | false | Boolean |
 | expand | true | Boolean |
 | delay | 300 | 100–2000 ms |
+| previews | true | Boolean: fetch link previews and web images (Preferences: Show link previews and web images) |
+| monitor | true | Boolean: show memory and CPU use in the title bar |
 
 Numeric values are clamped to supported ranges. Missing or invalid values fall back to defaults when loaded through the preference validator. Unknown keys are omitted when the settings object is persisted.
 

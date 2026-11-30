@@ -113,7 +113,11 @@ export class Sidebar {
 
   setTree(tree: Tree) {
     this.tree = tree;
-    this.nodes = build(tree);
+    // Pasted images live in attachments/; hide it unless someone keeps notes there.
+    const shown = tree.notes.some((n) => n.startsWith("attachments/"))
+      ? tree
+      : { ...tree, dirs: tree.dirs.filter((d) => d !== "attachments" && !d.startsWith("attachments/")) };
+    this.nodes = build(shown);
     this.render();
   }
 
@@ -502,8 +506,10 @@ export class Sidebar {
       const path = pathOf(e.target);
       if (path === null || !e.dataTransfer) return;
       this.dragging = path;
-      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.effectAllowed = "copyMove";
       e.dataTransfer.setData("text/plain", path);
+      // Dropping a note into the editor inserts a [[link]] to it.
+      if (!this.tree.dirs.includes(path)) e.dataTransfer.setData("application/x-narra-note", path);
     });
     list.addEventListener("dragover", (e) => {
       if (this.dragging === null) return;
