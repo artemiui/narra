@@ -1,8 +1,8 @@
-// The Later side of the sidebar: boards of links to read or watch later, shared by every
+// The Later side of the sidebar: boards of links and images to come back to, shared by every
 // workspace (~/.narra/later.json). Boards list like notes; selecting one shows it as a
 // card board in place of the editor (see board.ts).
-import { api, type Board, type Boards } from "./api";
-import { BoardView, type Act } from "./board";
+import { api, itemKey, type Board, type Boards } from "./api";
+import { BoardView, imageFiles, type Act } from "./board";
 import { isWebUrl } from "./media";
 import { showMenu, type MenuItem } from "./menu";
 import "./later.css";
@@ -11,6 +11,8 @@ export type LaterHost = {
   previews(): boolean;
   /** Puts the URL on its own line in the last open note. */
   insert(url: string): void;
+  /** Copies a saved image beside the last open note and inserts it there. */
+  insertImage(file: string): void;
   fail(e: unknown): void;
   notify(text: string): void;
   confirm(heading: string, detail: string, action: string): Promise<boolean>;
@@ -38,13 +40,16 @@ export class Later {
   ) {
     el.setAttribute("role", "listbox");
     this.wire();
-    // Ctrl+V adds links while the board is showing, unless focus is in something editable.
+    // Ctrl+V adds links and images while the board is showing, unless focus is in
+    // something editable.
     document.addEventListener("paste", (e) => {
       if (!this.shown) return;
       const t = document.activeElement;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.closest(".cm-editor")) return;
       e.preventDefault();
-      this.add(e.clipboardData?.getData("text/plain") ?? "", "paste");
+      const images = imageFiles(e.clipboardData?.files);
+      if (images.length) this.addImages(images);
+      else this.add(e.clipboardData?.getData("text/plain") ?? "", "paste");
     });
   }
 
@@ -119,7 +124,8 @@ export class Later {
       this.view = new BoardView({
         previews: () => this.host.previews(),
         add: (text, source) => this.add(text, source),
-        act: (act, url, button) => this.act(act, url, button),
+        addImages: (images) => this.addImages(images),
+        act: (act, key, button) => this.act(act, key, button),
       });
       document.querySelector("#pane")!.append(this.view.el);
     }
@@ -139,7 +145,7 @@ export class Later {
       if (source === "button") this.host.notify("No link on the clipboard");
       return;
     }
-    const fresh = urls.filter((u) => !board.items.some((i) => i.url === u && !i.done));
+    const fresh = urls.filter((u) => !board.items.some((i) => itemKey(i) === u && !i.done));
     if (!fresh.length) return this.host.notify(`Already on ${board.name}`);
     await this.update(
       (async () => {
@@ -150,18 +156,38 @@ export class Later {
     );
   }
 
-  private act(act: Act, url: string, button: HTMLElement) {
-    if (act === "open") api.openUrl(url).catch(this.host.fail);
-    else if (act === "insert") this.host.insert(url);
-    else if (act === "done") this.update(api.laterSetDone(url, true));
-    else if (act === "undo") this.update(api.laterSetDone(url, false));
-    else if (act === "remove") this.update(api.laterRemove(url));
+  /** Saves images in order; Rust checks each one's type and size. */
+  private async addImages(images: Blob[]) {
+    const board = this.current();
+    if (!board) return;
+    await this.update(
+      (async () => {
+        let state!: Boards;
+        for (const image of images) state = await api.laterAddImage(board.id, image);
+        return state;
+      })(),
+    );
+  }
+
+  private act(act: Act, key: string, button: HTMLElement) {
+    const item = this.current()?.items.find((i) => itemKey(i) === key);
+    const image = item?.kind === "image";
+    if (act === "open") {
+      // Images show in the app; only links go to the browser.
+      if (image) this.view!.view(key).catch(this.host.fail);
+      else api.openUrl(key).catch(this.host.fail);
+    } else if (act === "insert") {
+      if (image) this.host.insertImage(key);
+      else this.host.insert(key);
+    } else if (act === "done") this.update(api.laterSetDone(key, true));
+    else if (act === "undo") this.update(api.laterSetDone(key, false));
+    else if (act === "remove") this.update(api.laterRemove(key));
     else if (act === "move") {
       const here = this.current()?.id;
       const others = this.boards.filter((b) => b.id !== here);
       const items: MenuItem[] = others.map((b) => ({
         label: b.name,
-        run: () => this.update(api.laterMove(url, b.id)),
+        run: () => this.update(api.laterMove(key, b.id)),
       }));
       if (!items.length) items.push({ label: "New board", run: () => this.create() });
       const r = button.getBoundingClientRect();

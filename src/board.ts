@@ -1,9 +1,10 @@
-// The board view: one Later board laid out as a masonry of link cards in place of the
-// editor. Cards reuse the link-preview cache, so thumbnails are local files and nothing
-// loads from remote sites in the webview. Previews are fetched only for cards near the
-// viewport, a few at a time; card nodes are kept across renders so images never reload.
+// The board view: one Later board laid out as a masonry of link and image cards in place
+// of the editor. Link cards reuse the link-preview cache and image cards show the stored
+// copy, so everything is a local file and nothing loads from remote sites in the webview.
+// Previews are fetched only for cards near the viewport, a few at a time; card nodes are
+// kept across renders so images never reload.
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { api, type Board, type LaterItem } from "./api";
+import { api, itemKey, type Board, type LaterItem } from "./api";
 import type { Preview } from "./media";
 
 export type Act = "open" | "insert" | "move" | "done" | "undo" | "remove";
@@ -11,7 +12,9 @@ export type BoardHost = {
   previews(): boolean;
   /** Saves every web link in `text` to the board. */
   add(text: string, source: "button" | "paste"): void;
-  act(act: Act, url: string, button: HTMLElement): void;
+  /** Saves pasted or dropped images to the board. */
+  addImages(images: Blob[]): void;
+  act(act: Act, key: string, button: HTMLElement): void;
 };
 
 export const domain = (url: string) => url.replace(/^[a-z]+:\/\/(www\.)?/i, "").split(/[/?#]/)[0];
@@ -35,6 +38,7 @@ const paths: Record<Act, string> = {
   undo: "M5 4.5L2.5 7 5 9.5M2.5 7h7c2 0 3.5 1.5 3.5 3.5S11.5 14 9.5 14H7",
   remove: "M4 4l8 8M12 4l-8 8",
 };
+const expand = "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9";
 const labels: Record<Act, string> = {
   open: "Open in browser",
   insert: "Insert into note",
@@ -64,6 +68,17 @@ function preview(url: string) {
   return p;
 }
 
+// Saved images are local files in one folder, asked for once.
+let imagesDir: Promise<string> | null = null;
+async function imageSrc(file: string) {
+  const dir = await (imagesDir ??= api.laterImages());
+  return convertFileSrc(dir + (dir.includes("\\") ? "\\" : "/") + file);
+}
+
+/** Image files and blobs among clipboard or dropped files. */
+export const imageFiles = (list: FileList | null | undefined) =>
+  [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+
 /** Shortest-column masonry. Heights are estimated from each card's shape, so placing
  * cards never reads layout; columns are rebuilt only when the order or count changes. */
 class Masonry {
@@ -91,7 +106,7 @@ class Masonry {
   }
 
   private layout(force: boolean) {
-    const key = this.cols + ":" + this.cards.map((c) => c.node.dataset.url).join("\n");
+    const key = this.cols + ":" + this.cards.map((c) => c.node.dataset.key).join("\n");
     if (!this.cols || (!force && key === this.key)) return;
     this.key = key;
     const cols = Array.from({ length: this.cols }, () => {
@@ -117,6 +132,7 @@ export class BoardView {
   private done: HTMLDetailsElement;
   private doneGrid: Masonry;
   private doneSummary: HTMLElement;
+  private lightbox: HTMLDialogElement;
   private cards = new Map<string, HTMLElement>();
   private board: Board | null = null;
   private seen = new Set<string>();
@@ -129,15 +145,16 @@ export class BoardView {
     el.setAttribute("aria-label", "Board");
     el.innerHTML = `
       <div class="board-bar">
-        <button class="board-add" type="button" title="Paste link (Ctrl+V)">
-          ${svg("M8 3.5v9M3.5 8h9")}<span>Paste link</span>
+        <button class="board-add" type="button" title="Paste link or image (Ctrl+V)">
+          ${svg("M8 3.5v9M3.5 8h9")}<span>Paste</span>
         </button>
         <h1 class="board-name"></h1>
         <span class="board-count"></span>
       </div>
-      <p class="board-empty" hidden>Copy a link, then press <kbd>Ctrl+V</kbd></p>
-      <div class="pins" aria-label="Saved links"></div>
-      <details class="board-done"><summary></summary><div class="pins"></div></details>`;
+      <p class="board-empty" hidden>Copy a link or an image, then press <kbd>Ctrl+V</kbd></p>
+      <div class="pins" aria-label="Saved items"></div>
+      <details class="board-done"><summary></summary><div class="pins"></div></details>
+      <dialog class="lightbox" aria-label="Image"><img alt="" /></dialog>`;
     this.name = el.querySelector(".board-name")!;
     this.count = el.querySelector(".board-count")!;
     this.empty = el.querySelector(".board-empty")!;
@@ -147,6 +164,10 @@ export class BoardView {
     this.done = el.querySelector("details")!;
     this.doneSummary = el.querySelector("summary")!;
     this.done.ontoggle = () => this.render();
+    // A modal dialog closes on Esc by itself; a click anywhere closes it too.
+    this.lightbox = el.querySelector("dialog")!;
+    this.lightbox.onclick = () => this.lightbox.close();
+    this.lightbox.onclose = () => this.lightbox.querySelector("img")!.removeAttribute("src");
     this.lazy = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
@@ -157,28 +178,67 @@ export class BoardView {
       },
       { root: el, rootMargin: "600px 0px" },
     );
-    el.querySelector<HTMLElement>(".board-add")!.onclick = async () => {
-      let text = "";
-      try {
-        text = await navigator.clipboard.readText();
-      } catch {
-        /* An unreadable clipboard counts as having no link. */
-      }
-      host.add(text, "button");
-    };
+    el.querySelector<HTMLElement>(".board-add")!.onclick = () => this.pasteFromClipboard();
     el.addEventListener("click", (e) => {
-      const btn = (e.target as Element).closest<HTMLElement>("button[data-act]");
-      const url = btn?.closest<HTMLElement>(".pin")?.dataset.url;
-      if (btn && url) host.act(btn.dataset.act as Act, url, btn);
+      const target = e.target as Element;
+      const card = target.closest<HTMLElement>(".pin");
+      const key = card?.dataset.key;
+      if (!key) return;
+      const btn = target.closest<HTMLElement>("button[data-act]");
+      if (btn) host.act(btn.dataset.act as Act, key, btn);
+      else if (card.classList.contains("image") && target.closest(".pin-thumb")) host.act("open", key, card);
+    });
+    // Dropped image files are saved like pasted ones.
+    const files = (e: DragEvent) => e.dataTransfer?.types.includes("Files");
+    el.addEventListener("dragover", (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = "copy";
+      el.classList.add("dropping");
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!el.contains(e.relatedTarget as Node | null)) el.classList.remove("dropping");
+    });
+    el.addEventListener("drop", (e) => {
+      el.classList.remove("dropping");
+      if (!files(e)) return;
+      e.preventDefault();
+      const images = imageFiles(e.dataTransfer!.files);
+      if (images.length) host.addImages(images);
     });
   }
 
-  /** Shows `board`, reusing card nodes for links that were already on screen. */
+  /** The button: an image on the clipboard wins over text. */
+  private async pasteFromClipboard() {
+    const images: Blob[] = [];
+    let text = "";
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) images.push(await item.getType(type));
+        else if (item.types.includes("text/plain"))
+          text += (await (await item.getType("text/plain")).text()) + "\n";
+      }
+    } catch {
+      /* An unreadable clipboard counts as having nothing on it. */
+    }
+    if (images.length) this.host.addImages(images);
+    else this.host.add(text, "button");
+  }
+
+  /** Shows a saved image over the board until Esc or a click. */
+  async view(file: string) {
+    const img = this.lightbox.querySelector("img")!;
+    img.src = await imageSrc(file);
+    if (!this.lightbox.open) this.lightbox.showModal();
+  }
+
+  /** Shows `board`, reusing card nodes for items that were already on screen. */
   show(board: Board) {
     const switched = board.id !== this.board?.id;
     this.board = board;
     if (switched) {
-      this.seen = new Set(board.items.map((i) => i.url));
+      this.seen = new Set(board.items.map(itemKey));
       this.done.open = false;
       this.el.scrollTop = 0;
     }
@@ -199,54 +259,43 @@ export class BoardView {
     const live = new Set<string>();
     const cards = (items: LaterItem[]) =>
       items.map((item) => {
-        live.add(item.url);
-        return { node: this.card(item), h: this.estimate(item.url) };
+        live.add(itemKey(item));
+        return { node: this.card(item), h: this.estimate(item) };
       });
     this.queue.set(cards(queued));
     // Done cards are built only while the section is open.
     this.doneGrid.set(this.done.open ? cards(done) : []);
-    for (const [url, node] of this.cards)
-      if (!live.has(url)) {
+    for (const [key, node] of this.cards)
+      if (!live.has(key)) {
         this.lazy.unobserve(node);
-        this.cards.delete(url);
+        this.cards.delete(key);
       }
-    for (const i of board.items) this.seen.add(i.url);
+    for (const i of board.items) this.seen.add(itemKey(i));
   }
 
   /** Relative card height per unit of column width. */
-  private estimate(url: string) {
-    const kind = this.cards.get(url)?.dataset.kind;
-    const bare = this.cards.get(url)?.classList.contains("bare") || !this.host.previews();
+  private estimate(item: LaterItem) {
+    if (item.kind === "image") return ratio(item);
+    const card = this.cards.get(item.url);
+    const kind = card?.dataset.kind;
+    const bare = card?.classList.contains("bare") || !this.host.previews();
     if (bare) return 0.42;
-    return (kind ? kind === "reel" : isReel(url)) ? 4 / 3 + 0.3 : 9 / 16 + 0.3;
+    return (kind ? kind === "reel" : isReel(item.url)) ? 4 / 3 + 0.3 : 9 / 16 + 0.3;
   }
 
   private card(item: LaterItem) {
-    let card = this.cards.get(item.url);
+    const key = itemKey(item);
+    let card = this.cards.get(key);
     if (!card) {
       card = document.createElement("article");
       card.className = "pin";
-      card.dataset.url = item.url;
-      if (!this.seen.has(item.url)) {
+      card.dataset.key = key;
+      if (!this.seen.has(key)) {
         card.classList.add("fresh");
         card.addEventListener("animationend", () => card!.classList.remove("fresh"), { once: true });
       }
-      if (isReel(item.url)) card.classList.add("reel");
-      if (this.host.previews()) {
-        const thumb = document.createElement("div");
-        thumb.className = "pin-thumb";
-        card.append(thumb);
-      } else card.classList.add("bare");
-      const body = document.createElement("div");
-      body.className = "pin-body";
-      const title = document.createElement("span");
-      title.className = "pin-title";
-      title.textContent = item.url.replace(/^https?:\/\/(www\.)?/i, "");
-      title.title = item.url;
-      const site = document.createElement("span");
-      site.className = "pin-site";
-      site.textContent = domain(item.url);
-      body.append(title, site);
+      if (item.kind === "image") this.imageCard(card, item);
+      else this.linkCard(card, item.url);
       const actions = document.createElement("div");
       actions.className = "pin-actions";
       for (const act of ["open", "insert", "move", "done", "remove"] as const) {
@@ -256,29 +305,67 @@ export class BoardView {
         b.dataset.act = act;
         actions.append(b);
       }
-      card.append(body, actions);
-      this.cards.set(item.url, card);
-      if (this.host.previews()) this.lazy.observe(card);
+      card.append(actions);
+      this.cards.set(key, card);
     }
     card.classList.toggle("done", item.done);
     const toggle = card.querySelector<HTMLElement>('[data-act="done"],[data-act="undo"]')!;
     const act: Act = item.done ? "undo" : "done";
     if (toggle.dataset.act !== act || !toggle.firstChild) {
+      const image = item.kind === "image";
       for (const b of card.querySelectorAll<HTMLElement>(".pin-actions button")) {
         if (b === toggle) b.dataset.act = act;
         const a = b.dataset.act as Act;
-        b.title = labels[a];
-        b.setAttribute("aria-label", labels[a]);
-        b.innerHTML = svg(paths[a]);
+        const label = image && a === "open" ? "View image" : labels[a];
+        b.title = label;
+        b.setAttribute("aria-label", label);
+        b.innerHTML = svg(image && a === "open" ? expand : paths[a]);
       }
     }
     return card;
   }
 
+  private imageCard(card: HTMLElement, item: LaterItem & { kind: "image" }) {
+    card.classList.add("image");
+    const thumb = document.createElement("div");
+    thumb.className = "pin-thumb";
+    thumb.style.aspectRatio = String(1 / ratio(item));
+    const img = document.createElement("img");
+    img.alt = "";
+    img.draggable = false;
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.onload = () => img.classList.add("in");
+    imageSrc(item.file).then((src) => (img.src = src));
+    thumb.append(img);
+    card.append(thumb);
+  }
+
+  private linkCard(card: HTMLElement, url: string) {
+    if (isReel(url)) card.classList.add("reel");
+    if (this.host.previews()) {
+      const thumb = document.createElement("div");
+      thumb.className = "pin-thumb";
+      card.append(thumb);
+      this.lazy.observe(card);
+    } else card.classList.add("bare");
+    const body = document.createElement("div");
+    body.className = "pin-body";
+    const title = document.createElement("span");
+    title.className = "pin-title";
+    title.textContent = url.replace(/^https?:\/\/(www\.)?/i, "");
+    title.title = url;
+    const site = document.createElement("span");
+    site.className = "pin-site";
+    site.textContent = domain(url);
+    body.append(title, site);
+    card.append(body);
+  }
+
   private async fill(card: HTMLElement) {
     let p: Preview;
     try {
-      p = await preview(card.dataset.url!);
+      p = await preview(card.dataset.key!);
     } catch {
       return card.classList.add("bare");
     }
@@ -316,4 +403,10 @@ export class BoardView {
       card.classList.add("bare");
     }
   }
+}
+
+/** Height per unit of width for an image card: its natural shape, kept between a wide
+ * banner and a tall strip so one odd image can't take over a column. Square when unknown. */
+function ratio(item: { w: number; h: number }) {
+  return item.w && item.h ? Math.min(3, Math.max(0.25, item.h / item.w)) : 1;
 }

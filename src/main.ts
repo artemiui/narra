@@ -285,6 +285,19 @@ const focusEditor = () => {
 /** Puts a URL on a line of its own at the cursor, where it shows as a link card. */
 function insertLine(url: string) {
   if (!blank.hidden || (boardShown && !rel && !path)) return toast("Open a note to insert the link", true);
+  putLine(url);
+}
+/** Copies a saved Later image beside the note, as pasting does, and inserts it on its own line. */
+async function insertImage(file: string) {
+  if (!blank.hidden || (boardShown && !rel && !path)) return toast("Open a note to insert the image", true);
+  try {
+    const link = await api.laterAttachImage(file);
+    putLine(`![](${link.replace(/ /g, "%20")})`);
+  } catch (e) {
+    fail(e);
+  }
+}
+function putLine(url: string) {
   const line = view.state.doc.lineAt(view.state.selection.main.head);
   const blankLine = !line.text.trim();
   const insert = blankLine ? url : "\n" + url;
@@ -921,6 +934,7 @@ async function start() {
       notify: (text) => toast(text),
       previews: () => p.previews,
       insert: insertLine,
+      insertImage,
       board: showBoard,
     });
     sideToggle.hidden = false;

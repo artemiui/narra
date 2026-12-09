@@ -681,16 +681,50 @@ fn later_add(board: String, url: String) -> Result<later::Boards> {
     later::add(&later_file()?, &board, &url)
 }
 #[tauri::command]
-fn later_move(url: String, board: String) -> Result<later::Boards> {
-    later::move_to(&later_file()?, &url, &board)
+fn later_move(key: String, board: String) -> Result<later::Boards> {
+    later::move_to(&later_file()?, &key, &board)
 }
 #[tauri::command]
-fn later_set_done(url: String, done: bool) -> Result<later::Boards> {
-    later::set_done(&later_file()?, &url, done)
+fn later_set_done(key: String, done: bool) -> Result<later::Boards> {
+    later::set_done(&later_file()?, &key, done)
 }
 #[tauri::command]
-fn later_remove(url: String) -> Result<later::Boards> {
-    later::remove(&later_file()?, &url)
+fn later_remove(key: String) -> Result<later::Boards> {
+    later::remove(&later_file()?, &key)
+}
+/// Saves a pasted or dropped image, sent as the raw request body, on a board.
+#[tauri::command]
+async fn later_add_image(request: tauri::ipc::Request<'_>) -> Result<later::Boards> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected image bytes".into());
+    };
+    let board = request
+        .headers()
+        .get("x-board")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .ok_or("Missing board")?;
+    let file = later_file()?;
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || later::add_image(&file, &board, &bytes))
+        .await
+        .map_err(err)?
+}
+/// The folder that holds saved images, for showing them as local files.
+#[tauri::command]
+fn later_images() -> Result<PathBuf> {
+    Ok(later::images_dir(&later_file()?))
+}
+/// Copies a saved image beside the open note, like a pasted one, and returns its link.
+#[tauri::command]
+fn later_attach_image(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    file: String,
+) -> Result<String> {
+    let path = later::image_path(&later_file()?, &file)?;
+    let bytes = fs::read(&path).map_err(err)?;
+    save_beside_note(&window, &docs, &file, &bytes)
 }
 /// A remote image from a note, downloaded once into the cache.
 #[tauri::command]
@@ -788,6 +822,14 @@ async fn save_attachment(
         .and_then(|v| v.to_str().ok())
         .map(percent_decode)
         .unwrap_or_default();
+    save_beside_note(&window, &docs, &name, bytes)
+}
+fn save_beside_note(
+    window: &WebviewWindow,
+    docs: &Docs,
+    name: &str,
+    bytes: &[u8],
+) -> Result<String> {
     let (dir, note_dir) = {
         let map = docs.lock().unwrap();
         let doc = map.get(window.label()).ok_or("Window closed")?;
@@ -803,7 +845,7 @@ async fn save_attachment(
         };
         (dir, note_dir)
     };
-    let mut file = safe_name(&name);
+    let mut file = safe_name(name);
     let has_ext = Path::new(&file).extension().is_some();
     if !has_ext {
         file.push('.');
@@ -925,6 +967,9 @@ fn run() -> Result<()> {
                 later_move,
                 later_set_done,
                 later_remove,
+                later_add_image,
+                later_images,
+                later_attach_image,
                 save_attachment,
                 usage
             ])
@@ -932,6 +977,10 @@ fn run() -> Result<()> {
                 if let Ok(cache) = preview_cache() {
                     let _ = std::fs::create_dir_all(&cache);
                     let _ = app.asset_protocol_scope().allow_directory(&cache, true);
+                }
+                if let Ok(images) = later_file().map(|f| later::images_dir(&f)) {
+                    let _ = std::fs::create_dir_all(&images);
+                    let _ = app.asset_protocol_scope().allow_directory(&images, true);
                 }
                 route(app.handle(), id).map_err(io::Error::other)?;
                 Ok(())

@@ -22,7 +22,13 @@ export type Session = {
 };
 type Changed = { rel: string; tree: Tree; updated: number };
 export type Usage = { memory: number; cpu: number; webviewMemory: number; webviewCpu: number; helpers: number };
-export type LaterItem = { url: string; added: number; done: boolean };
+export type LaterItem = { added: number; done: boolean } & (
+  | { kind: "link"; url: string }
+  /** `file` is the stored name in the images folder; `w`×`h` is 0×0 when unknown. */
+  | { kind: "image"; file: string; w: number; h: number }
+);
+/** A link's URL or an image's file name: what the Later commands take. */
+export const itemKey = (i: LaterItem) => (i.kind === "link" ? i.url : i.file);
 export type Board = { id: string; name: string; items: LaterItem[] };
 export type Boards = { boards: Board[] };
 export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
@@ -51,9 +57,17 @@ export const api = {
   laterRenameBoard: (id: string, name: string) => invoke<Boards>("later_rename_board", { id, name }),
   laterDeleteBoard: (id: string) => invoke<Boards>("later_delete_board", { id }),
   laterAdd: (board: string, url: string) => invoke<Boards>("later_add", { board, url }),
-  laterMove: (url: string, board: string) => invoke<Boards>("later_move", { url, board }),
-  laterSetDone: (url: string, done: boolean) => invoke<Boards>("later_set_done", { url, done }),
-  laterRemove: (url: string) => invoke<Boards>("later_remove", { url }),
+  laterMove: (key: string, board: string) => invoke<Boards>("later_move", { key, board }),
+  laterSetDone: (key: string, done: boolean) => invoke<Boards>("later_set_done", { key, done }),
+  laterRemove: (key: string) => invoke<Boards>("later_remove", { key }),
+  /** Sends the image's bytes as the raw request body; Rust checks the type and size. */
+  laterAddImage: async (board: string, image: Blob) =>
+    invoke<Boards>("later_add_image", new Uint8Array(await image.arrayBuffer()), {
+      headers: { "x-board": encodeURIComponent(board) },
+    }),
+  laterImages: () => invoke<string>("later_images"),
+  /** Copies a saved image beside the open note and returns its Markdown path. */
+  laterAttachImage: (file: string) => invoke<string>("later_attach_image", { file }),
   usage: () => invoke<Usage>("usage"),
   /** Sends the image's bytes as the raw request body; the name travels in a header. */
   saveAttachment: async (file: File) =>
