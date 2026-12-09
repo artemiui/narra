@@ -13,9 +13,20 @@ Passing a folder opens it as a workspace. Running `narra` with no path and no pi
 
 Hidden files and folders (names starting with a dot), `node_modules` and anything matched by the folder's `.gitignore` are left out. Changes made by other programs, such as a sync client or another editor, appear in the sidebar automatically.
 
+### Notes as cells
+
+In a workspace, a note reads like a chat channel: a stream of short notes, called cells, oldest at the top and newest just above the box at the bottom. Each cell shows its time, and quiet dividers mark the days (Today, Yesterday, Dec 3). Cells have no titles. Write headings in them if you like; Ctrl+Shift+O lists the headings of every cell.
+
+- **Write** in the box at the bottom and press Enter to post a cell. Shift+Enter starts a new line, and inside a fenced code block Enter does too.
+- **Edit** a cell by clicking it, or press Up in the empty box to edit the last one. Escape or clicking elsewhere saves. Emptying a cell deletes it, with Undo in the notice that follows.
+- **Reorder** by dragging a cell's grip (left of its time), or focus a cell and press Alt+Up or Alt+Down.
+- **Hover** a cell for Copy, Edit and Delete. A focused cell also takes Enter (edit), Delete and Ctrl+C.
+
+The note stays a plain Markdown file. Each cell starts with a comment line that Markdown renderers hide, such as `<!-- narra:cell id=k3j9x2pq created=2026-12-09T14:05:00+08:00 -->`. A note written elsewhere, without these lines, opens as one cell dated by the file's modification time, and Narra leaves the file untouched until you change a cell. A file opened on its own, outside a workspace, keeps the plain single-document editor.
+
 ### Moving between notes
 
-Notes swap in place inside the workspace window. Narra remembers each recently visited note's cursor, scroll position and undo history, and reopens the last note you used when the workspace opens again.
+Notes swap in place inside the workspace window, opening at their newest cell, and the workspace reopens the last note you used.
 
 - **Ctrl+O** opens the finder. With nothing typed it lists notes by most recent edit, so Ctrl+O then Enter returns to the previous note. Typing matches names and folders fuzzily, as in `lec4` for `physics/lecture-04`. Enter opens the highlighted note. When nothing matches exactly, the list offers to create the typed name, and Shift+Enter always creates it. Include folders in the name, as in `physics/lecture-05`, to create them too.
 - **Alt+←** and **Alt+→** go back and forward through visited notes. The mouse's side buttons do the same.
@@ -64,7 +75,7 @@ PowerShell can send text using `Get-Content -Raw notes.md | narra`. Piped text o
 
 ## Save and synchronize
 
-Named documents use debounced autosave, with a default delay of 300 ms after editing stops. Ctrl+S requests an immediate save. A dot next to the filename represents unsaved changes.
+Named documents use debounced autosave, with a default delay of 300 ms after editing stops. Ctrl+S requests an immediate save. A dot next to the filename represents unsaved changes. In a workspace, posting, moving and deleting cells save at once, and edits to a cell save the same way while you type.
 
 The backend watches the document's parent directory and compares file contents. External changes that differ from the backend buffer trigger a reload. The frontend attempts to preserve the cursor offset and scroll position. An external reload replaces the buffer, including pending local text. Keep this behavior in mind when using Narra alongside nvim or another editor.
 
@@ -83,6 +94,9 @@ Files are written using a temporary file in the destination directory followed b
 | F2 | Rename the open note |
 | Ctrl+Shift+F | Search the text of every note |
 | Ctrl+Shift+O | Jump to a heading in the open note |
+| Enter / Shift+Enter | Post a cell / new line in the composer |
+| Up (empty composer) | Edit the last cell |
+| Alt+↑ / Alt+↓ | Move the focused cell |
 | Click / Ctrl+Enter | Open the wiki link under the pointer or cursor |
 | Ctrl+M | Open symbol dictionary |
 | Ctrl+, | Open Preferences |
@@ -136,7 +150,7 @@ Off the active line, links show only their text (or alias), underlined. A link w
 
 Renaming or moving a note or folder rewrites every link that pointed to it, keeping `#heading` and `|alias` parts. A message reports how many notes changed.
 
-Below the last line of a note, "Linked from" lists every note that links to it, with the linking sentence. Click an entry to open that note at the link.
+Above a note's first cell, "Linked from" lists every note that links to it, with the linking sentence. Click an entry to open that note at the cell with the link.
 
 ## Images, links and previews
 
@@ -156,9 +170,9 @@ The title bar shows Narra's memory and CPU use, measured as Task Manager measure
 
 ## Search and outline
 
-Ctrl+Shift+F searches the text of every note in the workspace as you type. A note matches when it contains every word you typed. Each matching line appears with the matches in bold and the note's location beneath. Searches ignore case unless you type a capital letter, and `"quoted words"` match as a phrase. Choosing a result opens the note with the match selected. Selected text pre-fills the search.
+Ctrl+Shift+F searches the text of every note in the workspace as you type. A note matches when it contains every word you typed. Each matching line appears with the matches in bold and the note's location beneath. Searches ignore case unless you type a capital letter, and `"quoted words"` match as a phrase. Choosing a result opens the note and flashes the cell that holds the match (in a single file, the match is selected). Selected text pre-fills the search.
 
-Ctrl+Shift+O lists the open note's headings, indented by level. Type to filter, then Enter to jump.
+Ctrl+Shift+O lists the open note's headings across all its cells, indented by level. Type to filter, then Enter to jump to that cell.
 
 ## Keyword expansion
 

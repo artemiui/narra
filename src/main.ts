@@ -9,11 +9,11 @@ import { save as choosePath, open as chooseFolder } from "@tauri-apps/plugin-dia
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "./style.css";
-import { engine, preview, inMath, insertTemplate, equationRanges } from "./editor";
+import { engine, preview, inMath, insertTemplate, equationsIn } from "./editor";
 import { structures } from "./commands/structures";
 import { symbols } from "./commands/symbols";
 import { appearance, settings, defaults, readPreferences, type Pref } from "./settings";
-import { api, isBoard, native, split, trashName, type Buffer, type Session, type Space, type Tree } from "./api";
+import { api, isBoard, native, split, trashName, type Buffer, type Cell, type Session, type Space, type Tree } from "./api";
 import { choose, type Row } from "./palette";
 import { Sidebar, boardIcon, memory, noteIcon } from "./sidebar";
 import { closeMenu, elide, menuOpenFrom, showMenu, type MenuItem } from "./menu";
@@ -22,6 +22,7 @@ import { syntaxTree } from "@codemirror/language";
 import { media, mediaPreview, type MediaHost } from "./media";
 import markSvg from "../brand/narra-mark-animated.svg?raw";
 import { updates, checkForUpdates } from "./updates";
+import { Stream } from "./stream";
 
 const dialog = document.querySelector("dialog")!,
   panel = document.querySelector<HTMLElement>("#panel")!,
@@ -40,12 +41,19 @@ let path: string | null = null,
   queue = Promise.resolve(),
   prefsQueue = Promise.resolve();
 let p = { ...defaults },
+  /** The single-document editor, for files outside a workspace. */
   view: EditorView,
+  /** A workspace note's cells, shown in place of the single-document editor. */
+  stream: Stream | null = null,
   sidebar: Sidebar | null = null,
   session: Session = { root: null, name: null, welcome: false, workspaces: [], notesHome: null };
 const actions: Record<string, () => unknown> = {};
-/** Editor states of recently visited notes, so cursor, scroll and undo survive switching. */
-const states = new Map<string, { state: EditorState; scroll: number }>();
+/** Workspace notes show as a stream of cells; single files keep the plain editor. */
+const inStream = () => stream !== null && session.root !== null;
+/** The editor that commands such as the symbol dictionary act on. */
+const active = () => (inStream() ? stream!.active() : view);
+/** The open note's Markdown. */
+const docText = () => (inStream() ? stream!.markdown() : view.state.doc.toString());
 const back: string[] = [],
   ahead: string[] = [];
 
@@ -65,12 +73,24 @@ function message(heading: string, detail: string) {
 }
 const fail = (e: unknown) => toast(String(e), true);
 let toastTimer = 0;
-function toast(text: string, error = false) {
+/** A short notice at the bottom; with `undo`, it carries an Undo button for a while. */
+function toast(text: string, error = false, undo?: () => void) {
   toastEl.textContent = text;
+  if (undo) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "Undo";
+    b.onclick = () => {
+      toastEl.classList.remove("shown", "action");
+      undo();
+    };
+    toastEl.append(b);
+  }
   toastEl.classList.toggle("error", error);
+  toastEl.classList.toggle("action", !!undo);
   toastEl.classList.add("shown");
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toastEl.classList.remove("shown"), error ? 5000 : 2600);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove("shown", "action"), error ? 5000 : undo ? 6000 : 2600);
 }
 function confirm(heading: string, detail: string, action: string) {
   return new Promise<boolean>((resolve) => {
@@ -149,9 +169,15 @@ function apply(delta: Partial<Pref>, persist = true) {
     fetching = p.previews;
   Object.assign(p, readPreferences({ ...p, ...delta }));
   appearance(p);
-  if (view && previous !== p.raw)
+  if (view && previous !== p.raw) {
     view.dispatch({ effects: mode.reconfigure(live()) });
-  if (view && fetching !== p.previews) view.dispatch({ effects: refreshLinks.of(null) });
+    stream?.reconfigure(mode.reconfigure(live()));
+  }
+  if (view && fetching !== p.previews) {
+    view.dispatch({ effects: refreshLinks.of(null) });
+    stream?.reconfigure(refreshLinks.of(null));
+    stream?.repaint();
+  }
   if (usageEl.hidden === p.monitor) monitor();
   if (persist) {
     const value = { ...p };
@@ -164,6 +190,7 @@ function apply(delta: Partial<Pref>, persist = true) {
   }
 }
 function save(explicit = false) {
+  if (inStream()) return stream!.flush();
   clearTimeout(timer);
   queue = queue.then(async () => {
     if (!native) {
@@ -204,8 +231,27 @@ function save(explicit = false) {
     throw e;
   });
 }
+/** Writes the open channel's cells, unless the file changed on disk meanwhile. */
+function saveCells(cells: Cell[]) {
+  const run = queue.then(async () => {
+    if (!path) return;
+    const r = await api.saveCells(cells, diskVersion);
+    if (r.buffer.version < diskVersion) return;
+    if (!r.written) return reload(r.buffer);
+    diskVersion = r.buffer.version;
+    path = r.buffer.path;
+    rel = r.buffer.rel;
+    stream?.lines(r.cells);
+  });
+  queue = run.catch(() => {});
+  return run.catch((e) => {
+    fail(e);
+    throw e;
+  });
+}
 /** Waits until every edit to the current note is on disk. */
 async function flush() {
+  if (inStream()) return stream!.flush();
   clearTimeout(timer);
   if (path && revision !== saved) await save();
   else await queue;
@@ -219,19 +265,20 @@ function preferences() {
   settings(panel, p, apply, raw);
   if (!dialog.open) dialog.showModal();
 }
-async function safeHTML() {
+async function safeHTML(source: string) {
   const { marked } = await import("marked");
   const wiki = /!?\[\[([^[\]\n|#]*)(?:#([^[\]\n|]*))?(?:\|([^[\]\n]*))?\]\]/g;
   const plain = (s: string) => s.replace(wiki, (_m, t: string, h?: string, alias?: string) => alias ?? [t, h].filter(Boolean).join(" › "));
   const token = "NARRAMATH" + crypto.randomUUID().replaceAll("-", "") + "X";
-  const ranges = equationRanges(view.state);
+  const state = EditorState.create({ doc: source, extensions: markdown({ base: markdownLanguage }) });
+  const ranges = equationsIn(state);
   const parts: string[] = [];
   let last = 0;
   ranges.forEach((r, i) => {
-    parts.push(plain(view.state.sliceDoc(last, r.from)), token + i + "Z");
+    parts.push(plain(state.sliceDoc(last, r.from)), token + i + "Z");
     last = r.to;
   });
-  parts.push(plain(view.state.sliceDoc(last)));
+  parts.push(plain(state.sliceDoc(last)));
   const doc = new DOMParser().parseFromString(
     marked.parse(parts.join(""), { async: false }) as string,
     "text/html",
@@ -260,7 +307,7 @@ async function safeHTML() {
       const span = document.createElement("span");
       const r = ranges[Number(m[1])],
         n = r.display ? 2 : 1;
-      const latex = view.state.sliceDoc(r.from + n, r.to - n);
+      const latex = state.sliceDoc(r.from + n, r.to - n);
       try {
         katex.render(latex, span, { displayMode: r.display });
       } catch {
@@ -281,6 +328,7 @@ async function safeHTML() {
 
 const focusEditor = () => {
   if (!blank.hidden) blank.querySelector<HTMLElement>("button")?.focus();
+  else if (inStream()) stream!.focus();
   else view.focus();
 };
 /** Puts a URL on a line of its own at the cursor, where it shows as a link card. */
@@ -299,6 +347,13 @@ async function insertImage(file: string) {
   }
 }
 function putLine(url: string) {
+  if (inStream()) {
+    // In a channel, a link or image from a board arrives as a cell of its own.
+    stream!.post(url);
+    if (boardShown) toast(`Posted to ${rel ? split(rel).name : "the open note"}`);
+    else stream!.focus();
+    return;
+  }
   const line = view.state.doc.lineAt(view.state.selection.main.head);
   const blankLine = !line.text.trim();
   const insert = blankLine ? url : "\n" + url;
@@ -398,11 +453,13 @@ function setTree(tree: Tree) {
   if (!path && session.root && !blank.hidden) screen("empty", false);
   if (view) {
     view.dispatch({ effects: refreshLinks.of(null) });
+    stream?.refreshLinks();
     loadBacklinks();
   }
 }
 /** Moves the caret to a line (and optional column span) and centers it. */
 function reveal(line: number, from = 0, to = from) {
+  if (inStream()) return stream!.revealLine(line);
   const doc = view.state.doc;
   const l = doc.line(Math.min(Math.max(line + 1, 1), doc.lines));
   const a = Math.min(l.from + from, l.to),
@@ -427,6 +484,11 @@ function outlineOf() {
 }
 function jumpToHeading(heading: string) {
   const want = heading.trim().toLowerCase();
+  if (inStream()) {
+    const hit = stream!.headings().find((h) => h.text.toLowerCase() === want);
+    if (hit) stream!.reveal(hit.id);
+    return;
+  }
   const found = outlineOf().find((h) => h.text.toLowerCase() === want);
   if (found) reveal(found.line);
 }
@@ -438,7 +500,9 @@ function loadBacklinks() {
   api
     .backlinks(note)
     .then((list) => {
-      if (mine === backlinkSeq && note === rel) view.dispatch({ effects: setBacklinks.of(list) });
+      if (mine !== backlinkSeq || note !== rel) return;
+      if (inStream()) stream!.setBacklinks(list);
+      else view.dispatch({ effects: setBacklinks.of(list) });
     })
     .catch(() => {});
 }
@@ -485,7 +549,8 @@ const mediaHost: MediaHost = {
 };
 const mediaView = mediaPreview(mediaHost);
 const live = () => (p.raw ? [] : [preview, linkView, mediaView]);
-const extensions = () => [
+/** The editing setup every editor shares: the document, a cell, the composer. */
+const shared = (hint: string) => [
   history(),
   // GitHub-flavored Markdown: autolinked URLs, ~~strikethrough~~, tables and task lists.
   markdown({ base: markdownLanguage }),
@@ -495,9 +560,13 @@ const extensions = () => [
   media(mediaHost),
   drawSelection(),
   EditorView.lineWrapping,
-  placeholder("Start writing…"),
+  ...(hint ? [placeholder(hint)] : []),
   keymap.of([...historyKeymap, ...defaultKeymap]),
-  EditorView.contentAttributes.of({ "aria-label": "Markdown document", spellcheck: "true" }),
+  EditorView.contentAttributes.of({ spellcheck: "true" }),
+];
+const extensions = () => [
+  shared("Start writing…"),
+  EditorView.contentAttributes.of({ "aria-label": "Markdown document" }),
   EditorView.updateListener.of((u) => {
     if (u.docChanged && !external) {
       revision++;
@@ -528,22 +597,17 @@ const extensions = () => [
 ];
 const makeState = (text: string) => EditorState.create({ doc: text, extensions: extensions() });
 
-/** Puts a buffer from the backend into the editor, reusing its cached state when unchanged. */
-function show(b: Buffer) {
+let showSeq = 0;
+/** Puts a workspace note from the backend on screen as its stream of cells. */
+async function show(b: Buffer) {
+  const mine = ++showSeq;
+  const cells = b.path ? await api.parseCells(b.text) : [];
+  if (mine !== showSeq) return;
   path = b.path;
   rel = b.rel;
   diskVersion = b.version;
   revision = saved = 0;
-  const cached = rel ? states.get(rel) : undefined;
-  if (rel) states.delete(rel);
-  external = true;
-  try {
-    view.setState(cached && cached.state.doc.toString() === b.text ? cached.state : makeState(b.text));
-    view.dispatch({ effects: mode.reconfigure(live()) });
-  } finally {
-    external = false;
-  }
-  requestAnimationFrame(() => (view.scrollDOM.scrollTop = cached?.scroll ?? 0));
+  stream!.load(rel, cells);
   screen(path || !session.root ? null : "empty");
   label();
   sidebar?.mark();
@@ -557,16 +621,12 @@ async function openNote(target: string | null, how: "push" | "back" | "ahead" | 
   if (target !== null && target === rel) return focusEditor();
   await flush();
   const b = await api.openNote(target);
-  if (rel) {
-    if (how !== "replace") {
-      (how === "back" ? ahead : back).push(rel);
-      if (how === "push") ahead.length = 0;
-      if (back.length > 100) back.shift();
-    }
-    states.set(rel, { state: view.state, scroll: view.scrollDOM.scrollTop });
-    while (states.size > 40) states.delete(states.keys().next().value!);
+  if (rel && how !== "replace") {
+    (how === "back" ? ahead : back).push(rel);
+    if (how === "push") ahead.length = 0;
+    if (back.length > 100) back.shift();
   }
-  show(b);
+  await show(b);
   focusEditor();
 }
 async function travel(direction: "back" | "ahead") {
@@ -581,14 +641,8 @@ async function travel(direction: "back" | "ahead") {
 function moved(from: string, to: string) {
   const map = (x: string) => (x === from ? to : x.startsWith(from + "/") ? to + x.slice(from.length) : x);
   for (const stack of [back, ahead]) stack.splice(0, stack.length, ...stack.map(map));
-  for (const [key, value] of [...states]) {
-    const next = map(key);
-    if (next !== key) {
-      states.delete(key);
-      states.set(next, value);
-    }
-  }
   if (rel) rel = map(rel);
+  if (rel) stream?.rename(rel);
   label();
   if (session.root && rel) memory(session.root).set({ last: rel });
 }
@@ -596,9 +650,9 @@ function moved(from: string, to: string) {
 function removed(gone: string) {
   const hit = (x: string) => x === gone || x.startsWith(gone + "/");
   for (const stack of [back, ahead]) stack.splice(0, stack.length, ...stack.filter((x) => !hit(x)));
-  for (const key of [...states.keys()]) if (hit(key)) states.delete(key);
   if (rel && hit(rel)) {
     clearTimeout(timer);
+    stream?.discard();
     saved = revision; // nothing left to save; never recreate the deleted file
     rel = path = null;
     const previous = back.pop() ?? null;
@@ -631,7 +685,8 @@ function ago(ms: number) {
 }
 function search() {
   if (!session.root) return spacesPalette();
-  const selected = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
+  const ed = active();
+  const selected = ed.state.sliceDoc(ed.state.selection.main.from, ed.state.selection.main.to);
   choose({
     title: "Search notes",
     placeholder: "Text to find",
@@ -650,6 +705,7 @@ function search() {
           detail: (folder ? folder.replaceAll("/", " / ") + " / " : "") + name + " · line " + (f.line + 1),
           run: async () => {
             await openNote(f.path);
+            if (inStream()) return stream!.revealLine(f.line);
             // Select the first match on that line.
             const lineText = view.state.doc.line(Math.min(f.line + 1, view.state.doc.lines)).text;
             const term = f.ranges.length ? f.text.slice(f.ranges[0][0], f.ranges[0][1]) : "";
@@ -690,6 +746,21 @@ function ranked<T>(items: T[], query: string, text: (item: T) => string) {
     .map((x) => x.item);
 }
 function outline() {
+  if (inStream()) {
+    const all = stream!.headings();
+    return choose({
+      title: "Outline",
+      placeholder: "Heading",
+      empty: all.length ? "No matching heading" : "No headings",
+      onError: fail,
+      source: (q) =>
+        ranked(all, q, (h) => h.text).map((h) => ({
+          label: "\u2003".repeat(Math.max(0, h.level - 1)) + h.text,
+          hint: "H" + h.level,
+          run: () => stream!.reveal(h.id),
+        })),
+    });
+  }
   const headings = outlineOf();
   choose({
     title: "Outline",
@@ -759,7 +830,6 @@ async function switchTo(folder: string | null) {
 async function enter(next: Session) {
   clearTimeout(timer);
   session = next;
-  states.clear();
   back.length = ahead.length = 0;
   backlinkSeq++;
   path = rel = null;
@@ -772,6 +842,8 @@ async function enter(next: Session) {
   }
   if (sidebar) sidebar.setRoot(session.name ?? "Notes", session.root!);
   else mountWorkspace();
+  stream!.load(null, []);
+  stream!.setBacklinks(null);
   sidebar!.closeBoard();
   label();
   await restoreLast();
@@ -951,14 +1023,14 @@ Object.assign(actions, {
   "File: Save": () => save(true),
   "File: Open Folder…": openFolder,
   ...(native && { "File: Switch Workspace…": spacesPalette, "File: New Workspace…": newWorkspace }),
-  "File: Copy as Markdown": () => navigator.clipboard.writeText(view.state.doc.toString()),
-  "File: Copy as HTML": async () => navigator.clipboard.writeText(await safeHTML()),
+  "File: Copy as Markdown": () => navigator.clipboard.writeText(docText()),
+  "File: Copy as HTML": async () => navigator.clipboard.writeText(await safeHTML(docText())),
   "File: Export to PDF": async () => {
-    document.querySelector("#print")!.innerHTML = await safeHTML();
+    document.querySelector("#print")!.innerHTML = await safeHTML(docText());
     window.print();
   },
   "File: Word Count": () => {
-    const t = view.state.doc.toString();
+    const t = docText();
     message(
       "Word count",
       (t.trim().match(/\S+/g)?.length ?? 0) + " words · " + [...t].length + " characters",
@@ -982,9 +1054,10 @@ function workspaceActions() {
 }
 for (const [name, template] of Object.entries(structures))
   actions[name] = () => {
+    const ed = active();
     const wrap =
-      !name.startsWith("Format:") && !template.startsWith("$") && !inMath(view.state, view.state.selection.main.head);
-    insertTemplate(view, wrap ? "$" + template + "$" : template);
+      !name.startsWith("Format:") && !template.startsWith("$") && !inMath(ed.state, ed.state.selection.main.head);
+    insertTemplate(ed, wrap ? "$" + template + "$" : template);
   };
 const recent: string[] = JSON.parse(localStorage.getItem("narra.recent") || "[]");
 function commands() {
@@ -1031,17 +1104,23 @@ function dictionary() {
           glyph: s.code,
           code: s.code,
           run: () => {
-            view.focus();
-            const code = inMath(view.state, view.state.selection.main.from) ? s.code + " " : "$" + s.code + "$";
-            view.dispatch(view.state.replaceSelection(code));
+            const ed = active();
+            ed.focus();
+            const code = inMath(ed.state, ed.state.selection.main.from) ? s.code + " " : "$" + s.code + "$";
+            ed.dispatch(ed.state.replaceSelection(code));
           },
         }));
     },
   });
 }
-function reload(buffer: Buffer) {
+async function reload(buffer: Buffer) {
   if (buffer.version <= diskVersion) return;
   diskVersion = buffer.version;
+  if (inStream()) {
+    const cells = await api.parseCells(buffer.text);
+    if (buffer.version === diskVersion) stream!.reload(cells);
+    return;
+  }
   clearTimeout(timer);
   external = true;
   const scroll = view.scrollDOM.scrollTop;
@@ -1064,6 +1143,14 @@ function reload(buffer: Buffer) {
 function mountWorkspace() {
   workspaceActions();
   document.body.classList.add("workspace");
+  stream = new Stream(document.querySelector("main")!, {
+    extensions: shared,
+    render: { media: mediaHost, links: linkHost },
+    save: saveCells,
+    delay: () => p.delay,
+    toast: (text, undo) => toast(text, false, undo),
+    fail,
+  });
   sidebar = new Sidebar(document.querySelector("#sidebar")!, session.name ?? "Notes", session.root!, {
     open: (target) => openNote(target),
     current: () => rel,
@@ -1143,19 +1230,28 @@ async function start() {
       nav.append(btn);
     }
     await listen<Partial<Pref>>("preferences", (e) => apply(e.payload, false));
-    await listen<Buffer>("disk-change", (e) => reload(e.payload));
+    await listen<Buffer>("disk-change", (e) => reload(e.payload).catch(fail));
     await listen<Tree>("tree-changed", (e) => setTree(e.payload));
     await listen<string>("open-note", (e) => openNote(e.payload).catch(fail));
     await listen<string>("board-changed", (e) => sidebar?.boardChanged(e.payload));
     await listen<Buffer>("moved", (e) => {
       path = e.payload.path;
       rel = e.payload.rel;
+      if (rel) stream?.rename(rel);
       label();
       sidebar?.mark();
     });
-    if (!session.root) reload(await api.buffer());
+    if (!session.root) await reload(await api.buffer());
     await updates({ flush, toast }, p.updates);
     await win.onCloseRequested(async (e) => {
+      if (inStream() && stream!.pending()) {
+        e.preventDefault();
+        try {
+          await stream!.flush();
+          await win.destroy();
+        } catch {}
+        return;
+      }
       if (path && revision !== saved) {
         e.preventDefault();
         try {

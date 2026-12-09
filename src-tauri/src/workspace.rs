@@ -508,6 +508,10 @@ impl Workspace {
                         start = pos + last + 1;
                     }
                     pos = m.start();
+                    // Cell markers are bookkeeping, not text to find.
+                    if text[start..].starts_with(crate::cells::MARK) {
+                        continue;
+                    }
                     let range = (m.start() - start, m.end() - start);
                     let full = lines.len() == SEARCH_PER_NOTE;
                     match lines.last_mut() {
@@ -518,6 +522,7 @@ impl Workspace {
                 }
                 (path, note, lines)
             })
+            .filter(|(_, _, lines)| !lines.is_empty())
             .collect();
         notes.sort_unstable_by(|a, b| b.2.len().cmp(&a.2.len()).then(b.1.mtime.cmp(&a.1.mtime)));
         // Phase two: build snippets only for the lines that will be shown.
@@ -882,6 +887,21 @@ mod tests {
 
     fn read(ws: &Workspace, rel: &str) -> String {
         fs::read_to_string(ws.root.join(rel)).unwrap()
+    }
+
+    #[test]
+    fn search_skips_cell_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        fs::write(
+            root.join("log.md"),
+            "<!-- narra:cell id=a created=2026-12-09T10:00:00Z -->\nfirst cell\n\n<!-- narra:cell id=b created=2026-12-09T11:00:00Z -->\nsecond cell\n",
+        )
+        .unwrap();
+        let ws = Workspace::open(root);
+        let hits = ws.search("cell");
+        assert_eq!(hits.iter().map(|h| h.line).collect::<Vec<_>>(), [1, 4]);
+        assert!(ws.search("narra").is_empty());
     }
 
     #[test]

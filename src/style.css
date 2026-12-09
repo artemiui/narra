@@ -158,8 +158,12 @@ header svg {
   color: var(--muted);
 }
 main,
-.cm-editor {
+main > .cm-editor {
   height: 100dvh;
+}
+/* A workspace shows its notes as a stream of cells instead of one document. */
+.workspace main > .cm-editor {
+  display: none !important;
 }
 .cm-editor.cm-focused {
   outline: 0;
@@ -173,7 +177,7 @@ main,
 .cm-scroller.scrolling {
   scrollbar-color: var(--edge) transparent;
 }
-.cm-editor .cm-content {
+main > .cm-editor .cm-content {
   flex: none;
   width: min(calc(100% - 64px), var(--width));
   margin: 0 auto;
@@ -182,7 +186,7 @@ main,
   caret-color: var(--ink);
   min-height: 100%;
 }
-.typewriter .cm-editor .cm-content {
+.typewriter main > .cm-editor .cm-content {
   padding-block: 45vh;
 }
 .cm-editor .cm-line {
@@ -1580,6 +1584,24 @@ dialog:has(.palette) {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+#toast.action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  pointer-events: auto;
+}
+/* Clear of the composer */
+.workspace #toast {
+  bottom: 88px;
+}
+#toast button {
+  padding: 0;
+  color: inherit;
+  font-weight: 600;
+}
+#toast button:hover {
+  text-decoration: underline;
+}
 .primary,
 .quiet {
   height: 28px;
@@ -1635,4 +1657,311 @@ dialog:has(.palette) {
   .cm-cursorLayer {
     animation: none !important;
   }
+}
+/* ── Channel: a note's cells, oldest first, with the composer at the bottom ── */
+#channel {
+  --cell-size: calc(var(--size) * 0.84);
+  --gutter: 72px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: 40px;
+}
+body:not(.workspace) #channel {
+  display: none;
+}
+#cells {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+#cells.scrolling {
+  scrollbar-color: var(--edge) transparent;
+}
+.stream,
+#composer {
+  width: min(calc(100% - 32px), calc(var(--width) + var(--gutter) + 16px));
+  margin-inline: auto;
+}
+.stream {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 100%;
+  padding: 24px 0 10px;
+}
+.stream-top .backlinks {
+  margin: 0 0 18px var(--gutter);
+  padding-top: 0;
+  border-top: 0;
+}
+.stream-empty {
+  margin: 0 0 6px var(--gutter);
+  font: 13px/1.4 var(--ui);
+  color: var(--muted);
+}
+.day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 6px;
+  font: 11.5px/1 var(--ui);
+  color: var(--muted);
+  user-select: none;
+}
+.day::before,
+.day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--edge);
+}
+.cell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px calc(var(--gutter) - 16px) minmax(0, 1fr);
+  padding: 4px 12px 4px 0;
+  border-radius: 6px;
+  font: var(--cell-size) / var(--leading) var(--body);
+  outline: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2.2em;
+}
+.cell:hover {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+}
+.cell:focus-visible {
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.cell.editing {
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.cell.dragging {
+  opacity: 0.35;
+}
+.cell.flash {
+  animation: flash 1.6s var(--ease);
+}
+@keyframes flash {
+  from {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+  }
+}
+.grip {
+  display: grid;
+  place-items: center;
+  height: calc(var(--cell-size) * var(--leading));
+  color: var(--muted);
+  cursor: grab;
+  opacity: 0;
+}
+.cell:hover .grip {
+  opacity: 0.8;
+}
+.cell.editing .grip {
+  visibility: hidden;
+}
+.grip svg {
+  width: 6px;
+  height: 11px;
+  fill: currentColor;
+}
+.stamp {
+  padding-top: calc((var(--cell-size) * var(--leading) - 11px) / 2);
+  font: 11px/1 var(--ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  user-select: none;
+}
+.cell > .body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.body > :first-child {
+  margin-top: 0;
+}
+.body > :last-child {
+  margin-bottom: 0;
+}
+.body :is(p, ul, ol, pre, blockquote, table) {
+  margin: 0.3em 0;
+}
+.body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.45em 0 0.15em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.body h1 {
+  font-size: 1.5em;
+}
+.body h2 {
+  font-size: 1.25em;
+}
+.body h3 {
+  font-size: 1.1em;
+}
+.body h4,
+.body h5,
+.body h6 {
+  font-size: 1em;
+}
+.body h6 {
+  color: color-mix(in srgb, var(--ink) 70%, var(--paper));
+}
+.body :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+.body li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-inline-start: -1.25em;
+}
+.body input[type="checkbox"] {
+  margin: 0 0.45em 0 0;
+  vertical-align: -0.1em;
+  accent-color: var(--muted);
+}
+.body code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-radius: 3px;
+  padding: 0 0.2em;
+}
+.body pre {
+  padding: 8px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+  overflow-x: auto;
+  font-size: 0.9em;
+  line-height: 1.45;
+}
+.body pre code {
+  padding: 0;
+  background: none;
+}
+.body blockquote {
+  padding-inline-start: 0.75em;
+  border-inline-start: 2px solid var(--muted);
+  color: color-mix(in srgb, var(--ink) 78%, var(--paper));
+  font-style: italic;
+}
+.body hr {
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+.body table {
+  border-collapse: collapse;
+}
+.body :is(td, th) {
+  padding: 3px 10px;
+  border: 1px solid var(--edge);
+}
+.body del {
+  color: color-mix(in srgb, var(--ink) 65%, var(--paper));
+}
+.body .katex {
+  font-size: var(--math);
+}
+.body .katex-display {
+  margin: 0.35em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.body .cm-embed.block {
+  margin: 0.3em 0;
+}
+.body .cm-image {
+  margin: 0.3em 0;
+}
+.body .cm-image img {
+  max-height: 50vh;
+}
+.acts {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--paper);
+  opacity: 0;
+  pointer-events: none;
+}
+.cell:is(:hover, :focus-visible, :focus-within) .acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.cell.editing .acts {
+  display: none;
+}
+.acts button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.acts button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.acts svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.drop-line {
+  position: absolute;
+  left: var(--gutter);
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+/* The editor that moves into the cell being edited */
+.cell .cm-editor .cm-scroller {
+  font: inherit;
+  overflow: visible;
+}
+.cell .cm-editor .cm-content {
+  padding: 0;
+}
+#composer {
+  flex: none;
+  margin-bottom: 16px;
+  padding-inline-start: var(--gutter);
+}
+#composer .cm-editor {
+  max-height: 40vh;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 2%, var(--paper));
+  transition: border-color 100ms ease-out;
+}
+#composer .cm-editor.cm-focused {
+  border-color: color-mix(in srgb, var(--ink) 24%, transparent);
+}
+#composer .cm-scroller {
+  font: var(--cell-size) / var(--leading) var(--body);
+}
+#composer .cm-content {
+  padding: 9px 12px;
 }

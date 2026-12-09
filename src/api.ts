@@ -37,6 +37,9 @@ export const itemKey = (i: LaterItem) => (i.kind === "link" ? i.url : i.file);
 export type Board = { version: number; items: LaterItem[] };
 export const isBoard = (rel: string) => /\.later$/i.test(rel);
 export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
+/** One cell of a channel (a note file). `line` is where its body starts in the file. */
+export type Cell = { id: string; created: string; body: string; line: number };
+export type SavedCells = { buffer: Buffer; written: boolean; cells: Cell[] };
 
 export const api = {
   buffer: () => invoke<Buffer>("buffer"),
@@ -47,6 +50,10 @@ export const api = {
   backlinks: (rel: string) => invoke<Backlink[]>("backlinks", { rel }),
   headings: (rel: string) => invoke<string[]>("headings", { rel }),
   openNote: (rel: string | null) => invoke<Buffer>("open_note", { rel }),
+  /** Splits the open note's text into cells. */
+  parseCells: (text: string) => invoke<Cell[]>("parse_cells", { text }),
+  /** Writes the open note's cells unless the file moved past `version`. */
+  saveCells: (cells: Cell[], version: number) => invoke<SavedCells>("save_cells", { cells, version }),
   createNote: (rel: string) => invoke<Changed>("create_note", { rel }),
   createFolder: (rel: string) => invoke<Tree>("create_folder", { rel }),
   rename: (from: string, to: string) => invoke<Changed>("rename_entry", { from, to }),
