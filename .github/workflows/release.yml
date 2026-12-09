@@ -19,15 +19,60 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libfontconfig1-dev libxdo-dev patchelf
       - run: npm ci
+      # createUpdaterArtifacts signs each installer; its .sig is uploaded beside it.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Narra ${{ github.ref_name }}
           releaseDraft: false
+          # Both matrix jobs would race to merge latest.json; the updater-json job writes it once.
+          includeUpdaterJson: false
       - if: runner.os == 'Windows'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload ${{ github.ref_name }} src-tauri/target/release/narra.exe --clobber
 
+  # The in-app updater reads releases/latest/download/latest.json.
+  updater-json:
+    needs: bundle
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Write latest.json from the release's signatures
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          gh release download "$TAG" --repo "$repo" --pattern '*.sig' --dir sigs
+          gh release view "$TAG" --repo "$repo" --json assets > assets.json
+          platforms='{}'
+          add() { # key, signature file
+            local name url
+            name=$(basename "$2" .sig)
+            url=$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .url' assets.json)
+            [ -n "$url" ] || { echo "No asset $name for $2" >&2; exit 1; }
+            platforms=$(jq --arg k "$1" --arg u "$url" --rawfile s "$2" '.[$k] = {url: $u, signature: ($s | rtrimstr("\n"))}' <<<"$platforms")
+          }
+          for sig in sigs/*.sig; do
+            case "$sig" in
+              *-setup.exe.sig) add windows-x86_64-nsis "$sig" ;;
+              *.msi.sig) add windows-x86_64-msi "$sig" ;;
+              *.AppImage.sig) add linux-x86_64-appimage "$sig" ;;
+              *.deb.sig) add linux-x86_64-deb "$sig" ;;
+              *.rpm.sig) add linux-x86_64-rpm "$sig" ;;
+            esac
+          done
+          # Keys name the bundle each install came from, so an installer never swaps formats;
+          # the portable narra.exe has no bundle type and is left to update by hand.
+          for k in windows-x86_64-nsis windows-x86_64-msi linux-x86_64-appimage; do
+            jq -e --arg k "$k" 'has($k)' <<<"$platforms" > /dev/null || { echo "No updater bundle for $k" >&2; exit 1; }
+          done
+          jq -n --arg v "${TAG#v}" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
+            '{version: $v, notes: "", pub_date: $d, platforms: $p}' > latest.json
+          cat latest.json
+          gh release upload "$TAG" latest.json --repo "$repo" --clobber

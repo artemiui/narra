@@ -80,7 +80,7 @@ export async function checkForUpdates() {
     offer(a);
     host.toast(a ? `Narra ${a.version} is available` : `Narra ${await getVersion()} is up to date`);
   } catch {
-    host.toast("Couldn't reach the update server", true);
+    host.toast("Couldn't check for updates", true);
   }
 }
 
