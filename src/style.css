@@ -52,7 +52,6 @@ header {
   display: grid;
   place-items: center;
   z-index: 2;
-  background: var(--paper);
   font-size: 12px;
   letter-spacing: 0.025em;
   color: color-mix(in srgb, var(--ink) 65%, var(--paper));
@@ -560,6 +559,31 @@ kbd {
   --active: color-mix(in srgb, var(--ink) 9%, transparent);
   --soft: color-mix(in srgb, var(--ink) 72%, var(--paper));
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* The page behind everything: a soft gradient that leans away from the ink at the top
+     (--shade is black in dark themes, white in light ones), or the chosen image dimmed
+     toward the paper. The sidebar and composer are glass over it. */
+  --page: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--shade, #000) 22%, var(--paper)),
+    color-mix(in srgb, var(--ink) 1.5%, var(--paper))
+  );
+  --glass: color-mix(in srgb, var(--raised) 62%, transparent);
+  --glass-edge: color-mix(in srgb, var(--ink) 8%, transparent);
+  --blur: blur(28px) saturate(150%);
+}
+.pictured {
+  --page:
+    linear-gradient(
+      color-mix(in srgb, var(--paper) var(--dim, 30%), transparent),
+      color-mix(in srgb, var(--paper) var(--dim, 30%), transparent)
+    ),
+    var(--picture) center / cover no-repeat;
+}
+/* The header shares the page, fixed to the window, so it reads as part of it. */
+body,
+header {
+  background: var(--page);
+  background-attachment: fixed;
 }
 dialog {
   width: min(440px, calc(100% - 32px));
@@ -814,6 +838,11 @@ input.switch:checked {
 input.switch:checked::before {
   transform: translateX(12px);
   background: #fff;
+}
+.set-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 /* Segmented choice built from radios */
 .seg {
@@ -1071,8 +1100,9 @@ dialog:has(.palette) {
   width: var(--side, 248px);
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
-  border-inline-end: 1px solid var(--edge);
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  border-inline-end: 1px solid var(--glass-edge);
   font-size: 13.5px;
   user-select: none;
 }
@@ -1670,10 +1700,25 @@ dialog:has(.palette) {
 body:not(.workspace) #channel {
   display: none;
 }
+/* The composer floats over the bottom of the cells. Text dissolves before it reaches the
+   composer (and, briefly, under the title bar): a mask, so any background shows through.
+   --composer is its height plus margin, kept by stream.ts. */
 #cells {
+  --fade: 72px;
+  --above: calc(100% - var(--composer, 132px));
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Eased, because light text stays legible at low alpha on a dark page. */
+  mask-image: linear-gradient(
+    180deg,
+    transparent,
+    #000 16px,
+    #000 calc(var(--above) - var(--fade)),
+    rgb(0 0 0 / 0.45) calc(var(--above) - var(--fade) * 0.65),
+    rgb(0 0 0 / 0.12) calc(var(--above) - var(--fade) * 0.4),
+    transparent calc(var(--above) - 16px)
+  );
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
@@ -1708,7 +1753,9 @@ body:not(.workspace) #channel {
   padding: 0;
 }
 #composer {
-  flex: none;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
   margin-bottom: 16px;
   padding-inline-start: var(--gutter);
 }
