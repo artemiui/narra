@@ -2,6 +2,7 @@ mod later;
 mod links;
 mod monitor;
 mod preview;
+mod update;
 mod workspace;
 
 use clap::Parser;
@@ -96,6 +97,9 @@ fn canonical(p: &Path) -> Result<PathBuf> {
 struct Saved {
     #[serde(default)]
     recent: Vec<PathBuf>,
+    /// Unix seconds of the last update check, so automatic checks run at most once a day.
+    #[serde(default)]
+    update_checked: u64,
 }
 fn saved() -> Saved {
     home()
@@ -109,11 +113,22 @@ fn remember(root: &Path) -> Result<()> {
     state.recent.retain(|p| p != root && p.is_dir());
     state.recent.insert(0, root.to_path_buf());
     state.recent.truncate(8);
+    store(&state)
+}
+fn update_checked() -> u64 {
+    saved().update_checked
+}
+fn set_update_checked(at: u64) -> Result<()> {
+    let mut state = saved();
+    state.update_checked = at;
+    store(&state)
+}
+fn store(state: &Saved) -> Result<()> {
     let dir = home()?;
     fs::create_dir_all(&dir).map_err(err)?;
     atomic(
         &dir.join("state.json"),
-        &serde_json::to_string_pretty(&state).map_err(err)?,
+        &serde_json::to_string_pretty(state).map_err(err)?,
     )
 }
 
@@ -327,7 +342,21 @@ fn open(app: &AppHandle, req: Request) -> Result<()> {
 }
 fn route(app: &AppHandle, id: Uuid) -> Result<()> {
     let file = inbox(id)?;
-    let data = fs::read(&file).map_err(err)?;
+    let data = match fs::read(&file) {
+        // A relaunch after an update repeats the original `--request`, whose file is gone:
+        // open what a plain launch would.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return open(
+                app,
+                Request {
+                    path: None,
+                    text: String::new(),
+                    port: None,
+                },
+            )
+        }
+        r => r.map_err(err)?,
+    };
     fs::remove_file(file).map_err(err)?;
     open(app, serde_json::from_slice(&data).map_err(err)?)
 }
@@ -934,7 +963,10 @@ fn run() -> Result<()> {
                 }
             }))
             .plugin(tauri_plugin_dialog::init())
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init())
             .manage(Docs::default())
+            .manage(update::Shared::default())
             .manage(Mutex::new(monitor::Monitor::new()))
             .invoke_handler(tauri::generate_handler![
                 buffer,
@@ -971,7 +1003,11 @@ fn run() -> Result<()> {
                 later_images,
                 later_attach_image,
                 save_attachment,
-                usage
+                usage,
+                update::update_check,
+                update::update_download,
+                update::update_saved,
+                update::update_install
             ])
             .setup(move |app| {
                 if let Ok(cache) = preview_cache() {
