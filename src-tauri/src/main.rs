@@ -1,3 +1,4 @@
+mod cells;
 mod later;
 mod links;
 mod monitor;
@@ -753,6 +754,66 @@ fn save(
     path: Option<PathBuf>,
     version: u64,
 ) -> Result<Buffer> {
+    write(&window, &docs, text, path, version).map(|(b, _)| b)
+}
+/// The note's cells. Cells without a marker are dated by the file's modification time.
+#[tauri::command]
+fn parse_cells(window: WebviewWindow, docs: State<Docs>, text: String) -> Result<Vec<cells::Cell>> {
+    let path = docs
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .ok_or("Window closed")?
+        .buffer
+        .path
+        .clone();
+    let modified = path
+        .and_then(|p| fs::metadata(p).ok()?.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or_else(now_ms, |d| d.as_millis() as u64);
+    Ok(cells::parse(&text, &cells::iso(modified)))
+}
+#[derive(Serialize)]
+struct SavedCells {
+    buffer: Buffer,
+    /// False when the file changed since `version`; `buffer` then holds what is on disk.
+    written: bool,
+    /// The cells as written, with their line numbers in the file.
+    cells: Vec<cells::Cell>,
+}
+/// Writes the note's cells in order, keeping its line endings.
+#[tauri::command]
+fn save_cells(
+    window: WebviewWindow,
+    docs: State<Docs>,
+    cells: Vec<cells::Cell>,
+    version: u64,
+) -> Result<SavedCells> {
+    let current = docs
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .ok_or("Window closed")?
+        .buffer
+        .text
+        .clone();
+    let text = cells::serialize(&cells, cells::style(&current));
+    let written_cells = cells::parse(&text, "");
+    let (buffer, written) = write(&window, &docs, text, None, version)?;
+    Ok(SavedCells {
+        buffer,
+        written,
+        cells: written_cells,
+    })
+}
+/// Writes `text` to the window's file (or `path`) unless the buffer moved past `version`.
+fn write(
+    window: &WebviewWindow,
+    docs: &Docs,
+    text: String,
+    path: Option<PathBuf>,
+    version: u64,
+) -> Result<(Buffer, bool)> {
     let mut map = docs.lock().unwrap();
     let key = window.label();
     let target = path
@@ -769,9 +830,12 @@ fn save(
     }
     let doc = map.get_mut(key).ok_or("Window closed")?;
     if doc.buffer.version != version {
-        return Ok(doc.buffer.clone());
+        return Ok((doc.buffer.clone(), false));
     }
     let changed = doc.buffer.path.as_ref() != Some(&target);
+    if !changed && text == doc.buffer.text && target.exists() {
+        return Ok((doc.buffer.clone(), true));
+    }
     let watcher = if changed {
         Some(watch(window.app_handle(), key, &target)?)
     } else {
@@ -794,7 +858,7 @@ fn save(
         text,
         version: version + 1,
     };
-    Ok(doc.buffer.clone())
+    Ok((doc.buffer.clone(), true))
 }
 /// Memory and CPU used by Narra's whole process tree, for the in-app monitor.
 #[tauri::command]
@@ -1118,6 +1182,8 @@ fn run() -> Result<()> {
                 forget_workspace,
                 create_workspace,
                 save,
+                parse_cells,
+                save_cells,
                 list_system_fonts,
                 config,
                 configure,
