@@ -1949,19 +1949,3 @@ body:not(.workspace) #channel {
   margin-bottom: 16px;
   padding-inline-start: var(--gutter);
 }
-#composer .cm-editor {
-  max-height: 40vh;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ink) 2%, var(--paper));
-  transition: border-color 100ms ease-out;
-}
-#composer .cm-editor.cm-focused {
-  border-color: color-mix(in srgb, var(--ink) 24%, transparent);
-}
-#composer .cm-scroller {
-  font: var(--cell-size) / var(--leading) var(--body);
-}
-#composer .cm-content {
-  padding: 9px 12px;
-}

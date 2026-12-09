@@ -1,0 +1,200 @@
+/* ── Composer: a raised panel under the cells, quiet until it has focus ── */
+.composer-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
+  cursor: text;
+  transition: border-color 120ms ease-out;
+}
+.composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.composer-box.dropping {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+#composer .cm-editor {
+  max-height: 40vh;
+}
+#composer .cm-scroller {
+  font: var(--cell-size) / var(--leading) var(--body);
+}
+#composer .cm-content {
+  padding: 12px 14px 4px;
+}
+#composer .cm-placeholder {
+  color: var(--muted);
+}
+/* What a cell will show, kept small while composing */
+#composer .cm-image {
+  margin: 4px 0;
+}
+#composer .cm-image img {
+  max-width: min(100%, 320px);
+  max-height: 160px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+#composer .cm-embed {
+  max-width: min(100%, 420px);
+}
+#composer .cm-embed.video {
+  max-width: min(100%, 320px);
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 6px 6px 8px;
+  cursor: default;
+}
+.composer-tools {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.composer-box:hover .composer-tools,
+.composer-box:focus-within .composer-tools {
+  opacity: 1;
+}
+.composer-tools button,
+.composer-send {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted);
+  transition:
+    background-color 80ms ease-out,
+    color 80ms ease-out;
+}
+.composer-tools button:hover,
+.composer-tools button:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.composer-tools button:active {
+  background: var(--active);
+}
+.composer-tools svg,
+.composer-send svg,
+.slash-menu svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.composer-tools .slash {
+  margin-inline-start: 4px;
+}
+.composer-tools .slash::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: var(--edge);
+}
+.composer-tools .slash span {
+  font: 500 14px/1 var(--ui-mono);
+}
+/* Tooltips: the name and its shortcut, after a short hover */
+.composer-foot [data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  z-index: 5;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font: 500 12px/1.2 var(--ui);
+  white-space: pre;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 80ms ease-out;
+}
+.composer-foot [data-tip]:hover::after {
+  opacity: 1;
+  transition-delay: 450ms;
+}
+.composer-send[data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.composer-count {
+  font: 11.5px/1 var(--ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.composer-box.has-text:focus-within .composer-count {
+  opacity: 0.75;
+}
+.composer-send {
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+}
+.composer-send:hover {
+  opacity: 0.88;
+}
+.composer-send:disabled {
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The "/" menu opens upward from the slash */
+.menu.slash-menu {
+  min-width: 248px;
+  max-height: min(344px, 50vh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.slash-menu button {
+  justify-content: flex-start;
+  gap: 10px;
+  color: color-mix(in srgb, var(--ink) 88%, var(--paper));
+}
+.slash-menu button svg {
+  flex: none;
+  color: var(--muted);
+}
+.slash-menu .label {
+  flex: 1;
+}
+.slash-menu [aria-selected="true"] {
+  background: var(--active);
+  color: var(--ink);
+}
+.slash-menu [aria-selected="true"] svg {
+  color: var(--ink);
+}
+
+/* Toasts stay clear of the taller composer */
+body.workspace #toast {
+  bottom: 104px;
+}

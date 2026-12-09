@@ -78,7 +78,6 @@ export class Stream {
   private cells: Cell[] = [];
   private nodes = new Map<string, Node>();
   private key: string | null = null;
-  private drafts = new Map<string, string>();
   private editor: EditorView;
   private editing: string | null = null;
   /** The body before editing began, for undoing a delete-by-emptying. */
@@ -113,7 +112,7 @@ export class Stream {
     this.dom.append(this.scroller);
     parent.append(this.dom);
     this.composer = new Composer(this.dom, {
-      extensions: () => host.extensions("Write a note…"),
+      extensions: () => host.extensions("New cell…"),
       submit: (text) => this.post(text),
       editLast: () => {
         const last = this.cells[this.cells.length - 1];
@@ -155,9 +154,8 @@ export class Stream {
     this.stopEditing();
     clearTimeout(this.timer);
     this.dirty = false;
-    if (this.key !== null) this.drafts.set(this.key, this.composer.text());
     this.key = key;
-    this.composer.set((key !== null && this.drafts.get(key)) || "");
+    this.composer.open(key);
     this.cells = cells;
     for (const n of this.nodes.values()) this.observer.unobserve(n);
     this.nodes.clear();
@@ -192,6 +190,7 @@ export class Stream {
   /** Renames the channel's key after its file moved. */
   rename(key: string) {
     this.key = key;
+    this.composer.rename(key);
   }
   /** Records line numbers from the last write, for jumping to search results. */
   lines(written: Cell[]) {

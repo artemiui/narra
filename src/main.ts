@@ -24,6 +24,7 @@ import { media, mediaPreview, type MediaHost } from "./media";
 import markSvg from "../brand/narra-mark-animated.svg?raw";
 import { updates, checkForUpdates } from "./updates";
 import { Stream } from "./stream";
+import { configureComposer } from "./composer";
 
 const dialog = document.querySelector("dialog")!,
   panel = document.querySelector<HTMLElement>("#panel")!,
@@ -549,6 +550,7 @@ const mediaHost: MediaHost = {
   fail,
 };
 const mediaView = mediaPreview(mediaHost);
+configureComposer({ media: mediaHost, symbols: () => dictionary(), scope: () => session.root });
 const live = () => (p.raw ? [] : [preview, linkView, mediaView]);
 /** The editing setup every editor shares: the document, a cell, the composer. */
 const shared = (hint: string) => [
