@@ -1,8 +1,18 @@
-//! "Later" boards: links and images saved to read or watch later, grouped into boards and
-//! kept in `~/.narra/later.json` for every workspace. Each change rewrites the whole file
-//! atomically. Pasted images are stored by content in `~/.narra/later/images/`, so pasting
-//! the same image twice keeps one file; removing the last item that shows it deletes it.
-//! Older files (a flat list of links, then boards of untagged links) are migrated on read.
+//! "Later" boards: links and images saved to read or watch later. A board is a file
+//! `<Name>.later` anywhere in a workspace, so boards live in folders beside notes:
+//! `{"version":1,"items":[...]}`. Each change rewrites the file atomically.
+//!
+//! Pasted images are stored by content in one global folder (`~/.narra/later/images/`),
+//! so pasting the same image twice keeps one file and boards can move between workspaces.
+//! An image file is deleted only when the last item showing it is removed *and* no other
+//! board anywhere we know of still shows it: every `.later` file under every known
+//! workspace, plus boards in `later.json` not yet copied into a workspace. When a known
+//! workspace is missing (an unplugged drive), nothing is deleted. Trashing a board file
+//! deletes no images, so restoring it from the Recycle Bin restores its images too.
+//!
+//! Boards used to live in `~/.narra/later.json` for every workspace. [`migrate`] copies each
+//! of them into the first workspace opened afterwards and records it there as migrated, so
+//! it is never copied twice; the old file stays as it was otherwise.
 
 use crate::{preview::host_of, workspace::atomic};
 use serde::{Deserialize, Serialize};
@@ -18,6 +28,7 @@ type Result<T> = std::result::Result<T, String>;
 
 /// Pasted images larger than this are refused.
 pub const MAX_IMAGE: usize = 20 << 20;
+const VERSION: u32 = 1;
 
 /// What a saved item is. Links are keyed by their URL, images by their stored file name.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -58,67 +69,47 @@ impl What {
     }
 }
 
+/// The contents of a `.later` file.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Board {
-    pub id: String,
-    pub name: String,
+    #[serde(default = "version")]
+    pub version: u32,
     #[serde(default)]
     pub items: Vec<Item>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct Boards {
-    pub boards: Vec<Board>,
+fn version() -> u32 {
+    VERSION
 }
 
-/// A link as the earlier formats stored it, without a `kind`.
-#[derive(Deserialize)]
-struct OldItem {
-    url: String,
-    added: u64,
-    #[serde(default)]
-    done: bool,
-}
-
-impl From<OldItem> for Item {
-    fn from(o: OldItem) -> Self {
-        Item {
-            what: What::Link { url: o.url },
-            added: o.added,
-            done: o.done,
+impl Default for Board {
+    fn default() -> Self {
+        Board {
+            version: VERSION,
+            items: Vec::new(),
         }
     }
 }
 
-#[derive(Deserialize)]
-struct OldBoard {
-    id: String,
-    name: String,
-    #[serde(default)]
-    items: Vec<OldItem>,
+/// What a new, empty board file holds.
+pub fn empty() -> String {
+    serde_json::to_string_pretty(&Board::default()).unwrap()
 }
 
-#[derive(Deserialize)]
-struct OldBoards {
-    boards: Vec<OldBoard>,
+/// Where boards are kept around a workspace: the shared images folder, every known
+/// workspace (for checking that an image is unused before deleting it) and the old
+/// global boards file.
+pub struct Store {
+    pub images: PathBuf,
+    pub roots: Vec<PathBuf>,
+    pub legacy: PathBuf,
 }
 
-/// Windows share one file; serialize read-modify-write cycles.
+/// Writers in every window share these files; serialize read-modify-write cycles.
 static LOCK: Mutex<()> = Mutex::new(());
 
-const INBOX: &str = "Inbox";
-
-fn inbox(items: Vec<Item>) -> Board {
-    Board {
-        id: "inbox".into(),
-        name: INBOX.into(),
-        items,
-    }
-}
-
-/// Where pasted images are kept, beside `later.json`.
-pub fn images_dir(file: &Path) -> PathBuf {
-    file.with_file_name("later").join("images")
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn now() -> u64 {
@@ -127,172 +118,231 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Parses any format. `None` when the file is missing or unreadable; the flag says
-/// whether it was an older format and needs rewriting.
-fn parse(file: &Path) -> Option<(Boards, bool)> {
-    let bytes = fs::read(file).ok()?;
-    if let Ok(state) = serde_json::from_slice::<Boards>(&bytes) {
-        return Some((state, false));
+/// Reads a board file. An empty file is an empty board.
+pub fn read(path: &Path) -> Result<Board> {
+    let bytes = fs::read(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "That board no longer exists".to_owned(),
+        _ => e.to_string(),
+    })?;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Board::default());
     }
-    if let Ok(old) = serde_json::from_slice::<OldBoards>(&bytes) {
-        let boards = old
-            .boards
-            .into_iter()
-            .map(|b| Board {
-                id: b.id,
-                name: b.name,
-                items: b.items.into_iter().map(Item::from).collect(),
-            })
-            .collect();
-        return Some((Boards { boards }, true));
-    }
-    let items = serde_json::from_slice::<Vec<OldItem>>(&bytes).ok()?;
-    Some((
-        Boards {
-            boards: vec![inbox(items.into_iter().map(Item::from).collect())],
-        },
-        true,
-    ))
-}
-
-fn load(file: &Path) -> Boards {
-    parse(file).map(|(s, _)| s).unwrap_or_else(|| Boards {
-        boards: vec![inbox(Vec::new())],
+    serde_json::from_slice(&bytes).map_err(|_| {
+        format!(
+            "“{}” isn't a board Narra can read",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        )
     })
 }
 
-fn write(file: &Path, state: &Boards) -> Result<()> {
-    fs::create_dir_all(file.parent().ok_or("Missing parent")?).map_err(|e| e.to_string())?;
+fn write(path: &Path, board: &Board) -> Result<()> {
     atomic(
-        file,
-        &serde_json::to_string_pretty(state).map_err(|e| e.to_string())?,
+        path,
+        &serde_json::to_string_pretty(board).map_err(|e| e.to_string())?,
     )
 }
 
-/// Every board. A file in an older format is migrated in place the first time it is read.
-pub fn list(file: &Path) -> Result<Boards> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    match parse(file) {
-        Some((state, true)) => {
-            write(file, &state)?;
-            Ok(state)
-        }
-        Some((state, false)) => Ok(state),
-        None => Ok(load(file)),
-    }
-}
-
-/// Applies `edit`, saves, then deletes stored images that no item shows any more.
-fn change(file: &Path, edit: impl FnOnce(&mut Boards) -> Result<()>) -> Result<Boards> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    change_locked(file, edit)
-}
-
-fn change_locked(file: &Path, edit: impl FnOnce(&mut Boards) -> Result<()>) -> Result<Boards> {
-    let mut state = load(file);
-    let before = image_files(&state);
-    edit(&mut state)?;
-    write(file, &state)?;
-    let after = image_files(&state);
-    let dir = images_dir(file);
-    for gone in before.iter().filter(|f| !after.contains(f)) {
-        let _ = fs::remove_file(dir.join(gone));
-    }
-    Ok(state)
-}
-
-fn image_files(state: &Boards) -> Vec<String> {
-    state
-        .boards
-        .iter()
-        .flat_map(|b| &b.items)
-        .filter_map(|i| match &i.what {
-            What::Image { file, .. } => Some(file.clone()),
-            What::Link { .. } => None,
-        })
-        .collect()
-}
-
-fn board<'a>(state: &'a mut Boards, id: &str) -> Result<&'a mut Board> {
-    state
-        .boards
-        .iter_mut()
-        .find(|b| b.id == id)
-        .ok_or_else(|| "That board no longer exists".to_owned())
-}
-
-fn clean(name: &str) -> String {
-    let name = name.trim();
-    if name.is_empty() {
-        "Untitled board".into()
-    } else {
-        name.chars().take(80).collect()
-    }
-}
-
-/// Takes the item for `key` out of whichever board holds it.
-fn take(state: &mut Boards, key: &str) -> Option<Item> {
-    state.boards.iter_mut().find_map(|b| {
-        let i = b.items.iter().position(|i| i.what.key() == key)?;
-        Some(b.items.remove(i))
+fn image_files(board: &Board) -> impl Iterator<Item = &str> {
+    board.items.iter().filter_map(|i| match &i.what {
+        What::Image { file, .. } => Some(file.as_str()),
+        What::Link { .. } => None,
     })
 }
 
-/// Puts `what` on a board. An item that is already saved moves there and is queued again.
-fn put(state: &mut Boards, id: &str, what: What) -> Result<()> {
-    board(state, id)?;
-    let item = match take(state, what.key()) {
-        Some(i) => Item { done: false, ..i },
+impl Store {
+    /// Whether any board we know of shows the stored image `name`. True whenever that
+    /// can't be known for sure, so an image is never deleted while something may use it.
+    fn referenced(&self, name: &str) -> bool {
+        let shows = |b: &Board| image_files(b).any(|f| f == name);
+        match parse_legacy(&self.legacy) {
+            Some((global, _)) => {
+                if global
+                    .boards
+                    .iter()
+                    .filter(|b| !global.migrated.contains(&b.id))
+                    .any(|b| b.items.iter().any(|i| i.what.key() == name))
+                {
+                    return true;
+                }
+            }
+            None if self.legacy.exists() => return true,
+            None => {}
+        }
+        for root in &self.roots {
+            if !root.is_dir() {
+                return true;
+            }
+            let walk = ignore::WalkBuilder::new(root)
+                .standard_filters(false)
+                .filter_entry(|e| !matches!(e.file_name().to_str(), Some("node_modules" | ".git")))
+                .build();
+            for entry in walk.flatten() {
+                let p = entry.path();
+                if !entry.file_type().is_some_and(|t| t.is_file())
+                    || !crate::workspace::is_board(p)
+                {
+                    continue;
+                }
+                match read(p) {
+                    Ok(b) if shows(&b) => return true,
+                    Ok(_) => {}
+                    // A board we can't read might show it.
+                    Err(_) => return true,
+                }
+            }
+        }
+        false
+    }
+
+    /// Applies `edit` to one board, saves it, then deletes stored images it dropped that
+    /// no board shows any more. Returns the board as saved.
+    fn change(&self, path: &Path, edit: impl FnOnce(&mut Board) -> Result<()>) -> Result<Board> {
+        let _guard = lock();
+        self.change_locked(path, edit)
+    }
+
+    fn change_locked(
+        &self,
+        path: &Path,
+        edit: impl FnOnce(&mut Board) -> Result<()>,
+    ) -> Result<Board> {
+        let mut board = read(path)?;
+        let before: Vec<String> = image_files(&board).map(str::to_owned).collect();
+        edit(&mut board)?;
+        write(path, &board)?;
+        self.collect(before.iter().filter(|f| !image_files(&board).any(|g| g == *f)));
+        Ok(board)
+    }
+
+    fn collect<'a>(&self, gone: impl Iterator<Item = &'a String>) {
+        for name in gone {
+            if !self.referenced(name) {
+                let _ = fs::remove_file(self.images.join(name));
+            }
+        }
+    }
+
+    /// Saves `url` on a board. A link that is already there is queued again at the end.
+    pub fn add(&self, path: &Path, url: &str) -> Result<Board> {
+        let url = url.trim();
+        host_of(url).ok_or("Only web links can be saved for later")?;
+        self.change(path, |b| {
+            put(
+                b,
+                What::Link {
+                    url: url.to_owned(),
+                },
+            );
+            Ok(())
+        })
+    }
+
+    /// Saves a pasted or dropped image on a board. Only PNG, JPEG, WebP and GIF up to
+    /// [`MAX_IMAGE`] are accepted. Pasting an image that is already there queues it again.
+    pub fn add_image(&self, path: &Path, bytes: &[u8]) -> Result<Board> {
+        if bytes.len() > MAX_IMAGE {
+            return Err(format!("Images over {} MB can't be saved", MAX_IMAGE >> 20));
+        }
+        let ext = image_type(bytes).ok_or("Only PNG, JPEG, WebP and GIF images can be saved")?;
+        let (w, h) = image_size(bytes, ext).unwrap_or((0, 0));
+        // One lock for storing and saving, so a removal elsewhere can't delete the file
+        // in between.
+        let _guard = lock();
+        read(path)?;
+        let (name, created) = store(&self.images, bytes, ext)?;
+        let result = self.change_locked(path, |b| {
+            put(
+                b,
+                What::Image {
+                    file: name.clone(),
+                    w,
+                    h,
+                },
+            );
+            Ok(())
+        });
+        if result.is_err() && created && !self.referenced(&name) {
+            let _ = fs::remove_file(self.images.join(&name));
+        }
+        result
+    }
+
+    /// Moves an item to another board, keeping when it was added and whether it is done.
+    /// The target is written first, so a failure in between leaves a copy, never a loss.
+    /// Returns the source board.
+    pub fn move_to(&self, from: &Path, key: &str, to: &Path) -> Result<Board> {
+        let _guard = lock();
+        if same_file(from, to) {
+            return read(from);
+        }
+        let source = read(from)?;
+        let item = source
+            .items
+            .iter()
+            .find(|i| i.what.key() == key)
+            .cloned()
+            .ok_or("That item is no longer saved")?;
+        let mut target = read(to)?;
+        target.items.retain(|i| i.what.key() != key);
+        target.items.push(item);
+        write(to, &target)?;
+        // The image now shows on the target, so dropping it here deletes nothing.
+        self.change_locked(from, |b| {
+            b.items.retain(|i| i.what.key() != key);
+            Ok(())
+        })
+    }
+
+    pub fn set_done(&self, path: &Path, key: &str, done: bool) -> Result<Board> {
+        self.change(path, |b| {
+            for i in b.items.iter_mut().filter(|i| i.what.key() == key) {
+                i.done = done;
+            }
+            Ok(())
+        })
+    }
+
+    /// Removes an item; an image's stored file goes when no board shows it any more.
+    pub fn remove(&self, path: &Path, key: &str) -> Result<Board> {
+        self.change(path, |b| {
+            b.items.retain(|i| i.what.key() != key);
+            Ok(())
+        })
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+/// Puts `what` at the end of a board, queued. An item already there keeps when it was added.
+fn put(board: &mut Board, what: What) {
+    let item = match board.items.iter().position(|i| i.what.key() == what.key()) {
+        Some(i) => Item {
+            done: false,
+            ..board.items.remove(i)
+        },
         None => Item {
             what,
             added: now(),
             done: false,
         },
     };
-    board(state, id)?.items.push(item);
-    Ok(())
+    board.items.push(item);
 }
 
-/// Adds a board at the end; the new board is the last one returned.
-pub fn create(file: &Path, name: &str) -> Result<Boards> {
-    change(file, |s| {
-        s.boards.push(Board {
-            id: uuid::Uuid::new_v4().simple().to_string(),
-            name: clean(name),
-            items: Vec::new(),
-        });
-        Ok(())
-    })
-}
-
-pub fn rename(file: &Path, id: &str, name: &str) -> Result<Boards> {
-    change(file, |s| {
-        board(s, id)?.name = clean(name);
-        Ok(())
-    })
-}
-
-/// Deletes a board and what is on it.
-pub fn delete(file: &Path, id: &str) -> Result<Boards> {
-    change(file, |s| {
-        s.boards.retain(|b| b.id != id);
-        Ok(())
-    })
-}
-
-/// Saves `url` on a board. A link that is already saved moves there and is queued again.
-pub fn add(file: &Path, id: &str, url: &str) -> Result<Boards> {
-    let url = url.trim();
-    host_of(url).ok_or("Only web links can be saved for later")?;
-    change(file, |s| {
-        put(
-            s,
-            id,
-            What::Link {
-                url: url.to_owned(),
-            },
-        )
-    })
+/// The stored path of a saved image. Only plain names inside the images folder are allowed.
+pub fn image_path(images: &Path, name: &str) -> Result<PathBuf> {
+    let plain = !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    let path = images.join(name);
+    if !plain || !path.is_file() {
+        return Err("That image is no longer saved".into());
+    }
+    Ok(path)
 }
 
 /// The extension for a PNG, JPEG, WebP or GIF, judged by its bytes; `None` for anything else.
@@ -363,8 +413,9 @@ fn content_name(bytes: &[u8]) -> String {
 }
 
 /// Stores `bytes` under its content name, reusing an identical file. A different image
-/// that happens to share the name gets a numbered one. Returns the file name.
-fn store(dir: &Path, bytes: &[u8], ext: &str) -> Result<String> {
+/// that happens to share the name gets a numbered one. Returns the file name and whether
+/// this call created it.
+fn store(dir: &Path, bytes: &[u8], ext: &str) -> Result<(String, bool)> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = content_name(bytes);
     for n in 1.. {
@@ -375,182 +426,195 @@ fn store(dir: &Path, bytes: &[u8], ext: &str) -> Result<String> {
         };
         let path = dir.join(&name);
         match fs::read(&path) {
-            Ok(existing) if existing == bytes => return Ok(name),
+            Ok(existing) if existing == bytes => return Ok((name, false)),
             Ok(_) => continue,
             Err(_) => {
                 let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
                 tmp.write_all(bytes).map_err(|e| e.to_string())?;
                 tmp.persist(&path).map_err(|e| e.to_string())?;
-                return Ok(name);
+                return Ok((name, true));
             }
         }
     }
     unreachable!()
 }
 
-/// Saves a pasted or dropped image on a board. Only PNG, JPEG, WebP and GIF up to
-/// [`MAX_IMAGE`] are accepted. Pasting an image that is already saved moves it here.
-pub fn add_image(file: &Path, id: &str, bytes: &[u8]) -> Result<Boards> {
-    if bytes.len() > MAX_IMAGE {
-        return Err(format!("Images over {} MB can't be saved", MAX_IMAGE >> 20));
-    }
-    let ext = image_type(bytes).ok_or("Only PNG, JPEG, WebP and GIF images can be saved")?;
-    let (w, h) = image_size(bytes, ext).unwrap_or((0, 0));
-    let dir = images_dir(file);
-    // One lock for storing and saving, so a removal in another window can't delete the
-    // file in between.
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    board(&mut load(file), id)?;
-    let name = store(&dir, bytes, ext)?;
-    let result = change_locked(file, |s| {
-        put(
-            s,
-            id,
-            What::Image {
-                file: name.clone(),
-                w,
-                h,
-            },
-        )
-    });
-    if result.is_err() && !image_files(&load(file)).contains(&name) {
-        let _ = fs::remove_file(dir.join(&name));
-    }
-    result
+// ── The old global boards file ────────────────────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct LegacyBoard {
+    id: String,
+    name: String,
+    #[serde(default)]
+    items: Vec<Item>,
 }
 
-/// The stored path of a saved image, checked to be one of ours.
-pub fn image_path(file: &Path, name: &str) -> Result<PathBuf> {
-    let state = list(file)?;
-    if !image_files(&state).iter().any(|f| f == name) {
-        return Err("That image is no longer saved".into());
-    }
-    Ok(images_dir(file).join(name))
+/// `~/.narra/later.json`. `migrated` lists the boards already copied into a workspace.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+struct Legacy {
+    boards: Vec<LegacyBoard>,
+    #[serde(default)]
+    migrated: Vec<String>,
 }
 
-/// Moves a saved item to another board, keeping when it was added and whether it is done.
-pub fn move_to(file: &Path, key: &str, id: &str) -> Result<Boards> {
-    change(file, |s| {
-        board(s, id)?;
-        let item = take(s, key).ok_or("That item is no longer saved")?;
-        board(s, id)?.items.push(item);
-        Ok(())
-    })
+/// A link as the earliest formats stored it, without a `kind`.
+#[derive(Deserialize)]
+struct OldItem {
+    url: String,
+    added: u64,
+    #[serde(default)]
+    done: bool,
 }
 
-pub fn set_done(file: &Path, key: &str, done: bool) -> Result<Boards> {
-    change(file, |s| {
-        for i in s
-            .boards
-            .iter_mut()
-            .flat_map(|b| b.items.iter_mut())
-            .filter(|i| i.what.key() == key)
-        {
-            i.done = done;
+impl From<OldItem> for Item {
+    fn from(o: OldItem) -> Self {
+        Item {
+            what: What::Link { url: o.url },
+            added: o.added,
+            done: o.done,
         }
-        Ok(())
-    })
+    }
 }
 
-/// Removes an item; an image's stored file goes with its last item.
-pub fn remove(file: &Path, key: &str) -> Result<Boards> {
-    change(file, |s| {
-        take(s, key);
-        Ok(())
-    })
+#[derive(Deserialize)]
+struct OldBoard {
+    id: String,
+    name: String,
+    #[serde(default)]
+    items: Vec<OldItem>,
+}
+
+#[derive(Deserialize)]
+struct OldBoards {
+    boards: Vec<OldBoard>,
+}
+
+/// Parses any format of the global file. `None` when it is missing or unreadable; the
+/// flag says whether it was an older format.
+fn parse_legacy(file: &Path) -> Option<(Legacy, bool)> {
+    let bytes = fs::read(file).ok()?;
+    if let Ok(state) = serde_json::from_slice::<Legacy>(&bytes) {
+        return Some((state, false));
+    }
+    if let Ok(old) = serde_json::from_slice::<OldBoards>(&bytes) {
+        let boards = old
+            .boards
+            .into_iter()
+            .map(|b| LegacyBoard {
+                id: b.id,
+                name: b.name,
+                items: b.items.into_iter().map(Item::from).collect(),
+            })
+            .collect();
+        return Some((
+            Legacy {
+                boards,
+                migrated: Vec::new(),
+            },
+            true,
+        ));
+    }
+    let items = serde_json::from_slice::<Vec<OldItem>>(&bytes).ok()?;
+    Some((
+        Legacy {
+            boards: vec![LegacyBoard {
+                id: "inbox".into(),
+                name: "Inbox".into(),
+                items: items.into_iter().map(Item::from).collect(),
+            }],
+            migrated: Vec::new(),
+        },
+        true,
+    ))
+}
+
+/// A board name made safe as a file name on every platform.
+fn file_stem(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches([' ', '.'])
+        .chars()
+        .take(80)
+        .collect::<String>();
+    if cleaned.is_empty() {
+        "Board".into()
+    } else if crate::workspace::check_segment(&cleaned).is_err() {
+        format!("{cleaned} board")
+    } else {
+        cleaned
+    }
+}
+
+/// Copies every global board not yet migrated into `root` as `<Name>.later`, naming
+/// duplicates "<Name> 2", and records each as migrated so it is never copied again. An
+/// untouched, empty Inbox is recorded but not copied. Returns the files written.
+pub fn migrate(legacy: &Path, root: &Path) -> Result<Vec<PathBuf>> {
+    let _guard = lock();
+    let Some((mut state, _)) = parse_legacy(legacy) else {
+        return Ok(Vec::new());
+    };
+    let mut written = Vec::new();
+    for board in state.boards.clone() {
+        if state.migrated.contains(&board.id) {
+            continue;
+        }
+        if !(board.id == "inbox" && board.items.is_empty()) {
+            let stem = file_stem(&board.name);
+            let text = serde_json::to_string_pretty(&Board {
+                version: VERSION,
+                items: board.items.clone(),
+            })
+            .map_err(|e| e.to_string())?;
+            for n in 1.. {
+                let path = root.join(if n == 1 {
+                    format!("{stem}.later")
+                } else {
+                    format!("{stem} {n}.later")
+                });
+                match fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(f) => {
+                        drop(f);
+                        // Filled atomically, so a reader never sees half a board.
+                        atomic(&path, &text)?;
+                        written.push(path);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
+        // Recorded after each board, so a failure later never copies this one twice.
+        state.migrated.push(board.id);
+        atomic(
+            legacy,
+            &serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?,
+        )?;
+    }
+    Ok(written)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn urls(b: &Board) -> Vec<&str> {
+    fn keys(b: &Board) -> Vec<&str> {
         b.items.iter().map(|i| i.what.key()).collect()
-    }
-
-    #[test]
-    fn missing_file_starts_with_an_empty_inbox() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("nested").join("later.json");
-        let s = list(&file).unwrap();
-        assert_eq!(s.boards.len(), 1);
-        assert_eq!(s.boards[0].name, "Inbox");
-        assert!(s.boards[0].items.is_empty());
-        assert!(!file.exists(), "listing alone writes nothing");
-    }
-
-    #[test]
-    fn old_flat_list_migrates_into_inbox_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("later.json");
-        fs::write(
-            &file,
-            r#"[{"url":"https://a.com/x","added":5,"done":true},{"url":"https://b.com","added":7}]"#,
-        )
-        .unwrap();
-        let s = list(&file).unwrap();
-        assert_eq!(s.boards.len(), 1);
-        assert_eq!(s.boards[0].id, "inbox");
-        assert_eq!(s.boards[0].name, "Inbox");
-        assert_eq!(urls(&s.boards[0]), ["https://a.com/x", "https://b.com"]);
-        assert!(s.boards[0].items[0].done && !s.boards[0].items[1].done);
-        assert_eq!(s.boards[0].items[1].added, 7);
-        // The file now holds the new format, and reading again changes nothing.
-        let on_disk: Boards = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        assert_eq!(on_disk, s);
-        let before = fs::read(&file).unwrap();
-        assert_eq!(list(&file).unwrap(), s);
-        assert_eq!(fs::read(&file).unwrap(), before);
-    }
-
-    #[test]
-    fn board_operations() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("later.json");
-        let s = create(&file, "  Watch  ").unwrap();
-        assert_eq!(s.boards.len(), 2, "the implicit inbox is kept");
-        let watch = s.boards[1].id.clone();
-        assert_eq!(s.boards[1].name, "Watch");
-        assert_eq!(create(&file, " ").unwrap().boards[2].name, "Untitled board");
-        let s = rename(&file, &watch, "Videos").unwrap();
-        assert_eq!(s.boards[1].name, "Videos");
-        assert!(rename(&file, "nope", "x").is_err());
-
-        add(&file, "inbox", " https://example.com/a ").unwrap();
-        let s = add(&file, "inbox", "https://example.com/a").unwrap();
-        assert_eq!(
-            urls(&s.boards[0]),
-            ["https://example.com/a"],
-            "adding twice keeps one"
-        );
-        assert!(add(&file, "inbox", "notes.md").is_err());
-        assert!(add(&file, "nope", "https://example.com/z").is_err());
-        add(&file, "inbox", "https://example.com/b").unwrap();
-
-        let s = set_done(&file, "https://example.com/a", true).unwrap();
-        assert!(s.boards[0].items[0].done);
-        let added = s.boards[0].items[0].added;
-        let s = move_to(&file, "https://example.com/a", &watch).unwrap();
-        assert_eq!(urls(&s.boards[0]), ["https://example.com/b"]);
-        assert_eq!(urls(&s.boards[1]), ["https://example.com/a"]);
-        assert!(s.boards[1].items[0].done, "moving keeps done");
-        assert_eq!(s.boards[1].items[0].added, added);
-        assert!(move_to(&file, "https://example.com/missing", &watch).is_err());
-
-        // Saving a link that lives on another board moves it and queues it again.
-        let s = add(&file, "inbox", "https://example.com/a").unwrap();
-        assert_eq!(
-            urls(&s.boards[0]),
-            ["https://example.com/b", "https://example.com/a"]
-        );
-        assert!(s.boards[1].items.is_empty());
-        assert!(!s.boards[0].items[1].done);
-
-        let s = remove(&file, "https://example.com/b").unwrap();
-        assert_eq!(urls(&s.boards[0]), ["https://example.com/a"]);
-        let s = delete(&file, &watch).unwrap();
-        assert_eq!(s.boards.len(), 2);
-        assert_eq!(list(&file).unwrap(), s);
     }
 
     fn png(w: u32, h: u32, tag: u8) -> Vec<u8> {
@@ -561,36 +625,85 @@ mod tests {
         b
     }
 
-    #[test]
-    fn boards_of_untagged_links_migrate_once() {
+    /// A home with the images folder and the legacy file, and one workspace.
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        store: Store,
+        root: PathBuf,
+    }
+
+    fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("later.json");
-        fs::write(
-            &file,
-            r#"{"boards":[{"id":"inbox","name":"Inbox","items":[{"url":"https://a.com","added":3,"done":true}]},{"id":"w","name":"Watch","items":[]}]}"#,
-        )
-        .unwrap();
-        let s = list(&file).unwrap();
-        assert_eq!(s.boards.len(), 2);
+        let root = dir.path().join("ws");
+        fs::create_dir_all(&root).unwrap();
+        let store = Store {
+            images: dir.path().join("later").join("images"),
+            roots: vec![root.clone()],
+            legacy: dir.path().join("later.json"),
+        };
+        Fixture {
+            _dir: dir,
+            store,
+            root,
+        }
+    }
+
+    fn board(root: &Path, rel: &str) -> PathBuf {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, empty()).unwrap();
+        p
+    }
+
+    #[test]
+    fn board_files_round_trip() {
+        let f = fixture();
+        let inbox = board(&f.root, "Inbox.later");
+        assert_eq!(read(&inbox).unwrap(), Board::default());
+        f.store.add(&inbox, " https://example.com/a ").unwrap();
+        f.store.add(&inbox, "https://example.com/b").unwrap();
+        let b = f.store.add(&inbox, "https://example.com/a").unwrap();
         assert_eq!(
-            s.boards[0].items[0],
-            Item {
-                what: What::Link {
-                    url: "https://a.com".into()
-                },
-                added: 3,
-                done: true
-            }
+            keys(&b),
+            ["https://example.com/b", "https://example.com/a"],
+            "adding twice keeps one, queued again at the end"
         );
-        let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains(r#""kind": "link""#), "{text}");
-        let before = fs::read(&file).unwrap();
-        assert_eq!(list(&file).unwrap(), s);
-        assert_eq!(
-            fs::read(&file).unwrap(),
-            before,
-            "a migrated file is left alone"
-        );
+        assert!(f.store.add(&inbox, "notes.md").is_err());
+        let b = f.store.set_done(&inbox, "https://example.com/b", true).unwrap();
+        assert!(b.items[0].done);
+        // What is on disk is exactly what came back, in the documented shape.
+        assert_eq!(read(&inbox).unwrap(), b);
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&inbox).unwrap()).unwrap();
+        assert_eq!(json["version"], 1);
+        assert_eq!(json["items"][0]["kind"], "link");
+        assert_eq!(json["items"][0]["url"], "https://example.com/b");
+        assert_eq!(json["items"][0]["done"], true);
+        // Hand-made files: empty is an empty board, junk is refused, missing is gone.
+        fs::write(&inbox, "").unwrap();
+        assert!(read(&inbox).unwrap().items.is_empty());
+        fs::write(&inbox, "not json").unwrap();
+        assert!(read(&inbox).is_err());
+        assert!(f.store.add(&f.root.join("missing.later"), "https://a.com").is_err());
+    }
+
+    #[test]
+    fn items_move_between_board_files() {
+        let f = fixture();
+        let a = board(&f.root, "A.later");
+        let b = board(&f.root, "sub/B.later");
+        f.store.add(&a, "https://a.com").unwrap();
+        f.store.add(&a, "https://b.com").unwrap();
+        let s = f.store.set_done(&a, "https://a.com", true).unwrap();
+        let added = s.items[0].added;
+        let s = f.store.move_to(&a, "https://a.com", &b).unwrap();
+        assert_eq!(keys(&s), ["https://b.com"]);
+        let t = read(&b).unwrap();
+        assert_eq!(keys(&t), ["https://a.com"]);
+        assert!(t.items[0].done, "moving keeps done");
+        assert_eq!(t.items[0].added, added);
+        assert!(f.store.move_to(&a, "https://gone.com", &b).is_err());
+        assert!(f.store.move_to(&a, "https://b.com", &f.root.join("x.later")).is_err());
+        assert_eq!(keys(&read(&a).unwrap()), ["https://b.com"], "a failed move keeps the item");
     }
 
     #[test]
@@ -618,74 +731,177 @@ mod tests {
         assert_eq!(image_size(&jpg, "jpg"), Some((20, 30)));
         assert_eq!(image_size(&[0xFF, 0xD8, 0xFF], "jpg"), None);
 
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("later.json");
-        assert!(add_image(&file, "inbox", b"<svg/>").is_err());
+        let f = fixture();
+        let inbox = board(&f.root, "Inbox.later");
+        assert!(f.store.add_image(&inbox, b"<svg/>").is_err());
         let mut big = png(1, 1, 0);
         big.resize(MAX_IMAGE + 1, 0);
-        assert!(add_image(&file, "inbox", &big).is_err());
-        assert!(add_image(&file, "nope", &png(1, 1, 0)).is_err());
+        assert!(f.store.add_image(&inbox, &big).is_err());
+        assert!(f.store.add_image(&f.root.join("nope.later"), &png(1, 1, 0)).is_err());
         assert!(
-            !images_dir(&file).exists(),
+            !f.store.images.exists(),
             "nothing is stored for a refused image"
         );
     }
 
     #[test]
     fn identical_images_are_stored_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("later.json");
-        let watch = create(&file, "Watch").unwrap().boards[1].id.clone();
-        let s = add_image(&file, "inbox", &png(4, 2, 1)).unwrap();
-        let What::Image { file: name, w, h } = s.boards[0].items[0].what.clone() else {
+        let f = fixture();
+        let a = board(&f.root, "A.later");
+        let b = board(&f.root, "B.later");
+        let s = f.store.add_image(&a, &png(4, 2, 1)).unwrap();
+        let What::Image { file: name, w, h } = s.items[0].what.clone() else {
             panic!("an image item")
         };
         assert_eq!((w, h), (4, 2));
         assert!(name.ends_with(".png"));
-        assert_eq!(
-            fs::read(images_dir(&file).join(&name)).unwrap(),
-            png(4, 2, 1)
-        );
-
-        // The same bytes again, on another board: one file, and the item moves.
-        let s = add_image(&file, &watch, &png(4, 2, 1)).unwrap();
-        assert!(s.boards[0].items.is_empty());
-        assert_eq!(urls(&s.boards[1]), [name.as_str()]);
-        let other = add_image(&file, "inbox", &png(4, 2, 2)).unwrap();
-        assert_eq!(fs::read_dir(images_dir(&file)).unwrap().count(), 2);
-        assert_ne!(other.boards[0].items[0].what.key(), name);
+        assert_eq!(fs::read(f.store.images.join(&name)).unwrap(), png(4, 2, 1));
+        // The same bytes on another board share the file.
+        let s = f.store.add_image(&b, &png(4, 2, 1)).unwrap();
+        assert_eq!(keys(&s), [name.as_str()]);
+        f.store.add_image(&a, &png(4, 2, 2)).unwrap();
+        assert_eq!(fs::read_dir(&f.store.images).unwrap().count(), 2);
 
         // A different image that collides with a stored name keeps its own file.
-        let dir2 = images_dir(&file);
-        let fake = store(&dir2, b"not the same", "png").unwrap();
-        fs::write(dir2.join(&fake), b"something else").unwrap();
-        let second = store(&dir2, b"not the same", "png").unwrap();
+        let dir = &f.store.images;
+        let (fake, _) = store(dir, b"not the same", "png").unwrap();
+        fs::write(dir.join(&fake), b"something else").unwrap();
+        let (second, created) = store(dir, b"not the same", "png").unwrap();
+        assert!(created);
         assert_ne!(fake, second);
-        assert_eq!(fs::read(dir2.join(&second)).unwrap(), b"not the same");
-        assert_eq!(image_path(&file, &name).unwrap(), dir2.join(&name));
-        assert!(image_path(&file, "../later.json").is_err());
+        assert_eq!(fs::read(dir.join(&second)).unwrap(), b"not the same");
+        assert_eq!(image_path(dir, &name).unwrap(), dir.join(&name));
+        assert!(image_path(dir, "../later.json").is_err());
+        assert!(image_path(dir, "missing.png").is_err());
     }
 
     #[test]
-    fn removing_the_last_image_item_deletes_its_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("later.json");
-        let s = add_image(&file, "inbox", &png(3, 3, 0)).unwrap();
-        let name = s.boards[0].items[0].what.key().to_owned();
-        let stored = images_dir(&file).join(&name);
-        add(&file, "inbox", "https://example.com").unwrap();
-        set_done(&file, &name, true).unwrap();
-        let watch = create(&file, "Watch").unwrap().boards[1].id.clone();
-        move_to(&file, &name, &watch).unwrap();
-        assert!(stored.exists(), "moving and finishing keep the file");
-        let s = remove(&file, &name).unwrap();
-        assert!(!stored.exists());
-        assert_eq!(urls(&s.boards[0]), ["https://example.com"]);
+    fn images_are_deleted_only_when_no_board_anywhere_shows_them() {
+        let f = fixture();
+        let other_ws = f._dir.path().join("other");
+        let store = Store {
+            roots: vec![f.root.clone(), other_ws.clone()],
+            ..f.store
+        };
+        fs::create_dir_all(&other_ws).unwrap();
+        let a = board(&f.root, "A.later");
+        let b = board(&other_ws, "deep/B.later");
+        let s = store.add_image(&a, &png(3, 3, 0)).unwrap();
+        let name = s.items[0].what.key().to_owned();
+        let stored = store.images.join(&name);
+        store.add_image(&b, &png(3, 3, 0)).unwrap();
 
-        // Deleting a board deletes the images on it.
-        add_image(&file, &watch, &png(3, 3, 0)).unwrap();
+        // Another workspace still shows it.
+        store.remove(&a, &name).unwrap();
+        assert!(stored.exists(), "kept while a board elsewhere shows it");
+        // Moving and finishing keep it.
+        store.add_image(&a, &png(3, 3, 0)).unwrap();
+        store.set_done(&a, &name, true).unwrap();
+        store.remove(&b, &name).unwrap();
+        let c = board(&f.root, "C.later");
+        store.move_to(&a, &name, &c).unwrap();
         assert!(stored.exists());
-        delete(&file, &watch).unwrap();
+        // A known workspace that is missing (an unplugged drive) keeps everything.
+        let gone = Store {
+            roots: vec![f.root.clone(), f._dir.path().join("unplugged")],
+            images: store.images.clone(),
+            legacy: store.legacy.clone(),
+        };
+        gone.remove(&c, &name).unwrap();
+        assert!(stored.exists(), "kept while a known workspace can't be checked");
+        store.add_image(&c, &png(3, 3, 0)).unwrap();
+        // A board not yet migrated out of later.json keeps it too.
+        fs::write(
+            &store.legacy,
+            format!(r#"{{"boards":[{{"id":"x","name":"X","items":[{{"kind":"image","file":"{name}","added":1}}]}}]}}"#),
+        )
+        .unwrap();
+        store.remove(&c, &name).unwrap();
+        assert!(stored.exists(), "kept while an unmigrated global board shows it");
+        store.add_image(&c, &png(3, 3, 0)).unwrap();
+        fs::write(
+            &store.legacy,
+            format!(r#"{{"boards":[{{"id":"x","name":"X","items":[{{"kind":"image","file":"{name}","added":1}}]}}],"migrated":["x"]}}"#),
+        )
+        .unwrap();
+        // Now nothing else shows it: the last removal deletes the file.
+        store.remove(&c, &name).unwrap();
         assert!(!stored.exists());
+    }
+
+    #[test]
+    fn global_boards_migrate_into_a_workspace_once() {
+        let f = fixture();
+        fs::write(
+            &f.store.legacy,
+            r#"{"boards":[
+                {"id":"inbox","name":"Inbox","items":[{"url":"https://a.com","added":3,"done":true}]},
+                {"id":"w","name":"Watch: later?","items":[]},
+                {"id":"e","name":"Empty","items":[]}
+            ]}"#,
+        )
+        .unwrap();
+        // A note-free name collision: a board called Inbox already lives here.
+        fs::write(f.root.join("Inbox.later"), empty()).unwrap();
+        let written = migrate(&f.store.legacy, &f.root).unwrap();
+        let names: Vec<_> = written
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["Inbox 2.later", "Watch- later-.later", "Empty.later"]);
+        let inbox = read(&f.root.join("Inbox 2.later")).unwrap();
+        assert_eq!(
+            inbox.items,
+            [Item {
+                what: What::Link {
+                    url: "https://a.com".into()
+                },
+                added: 3,
+                done: true
+            }]
+        );
+        assert!(read(&f.root.join("Inbox.later")).unwrap().items.is_empty(), "never overwritten");
+        // Opening this or any other workspace again copies nothing.
+        assert!(migrate(&f.store.legacy, &f.root).unwrap().is_empty());
+        let other = f._dir.path().join("other");
+        fs::create_dir_all(&other).unwrap();
+        assert!(migrate(&f.store.legacy, &other).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+        // The old boards stay in the file, recorded as migrated.
+        let (state, _) = parse_legacy(&f.store.legacy).unwrap();
+        assert_eq!(state.boards.len(), 3);
+        assert_eq!(state.migrated, ["inbox", "w", "e"]);
+    }
+
+    #[test]
+    fn migration_handles_old_formats_and_missing_files() {
+        let f = fixture();
+        assert!(migrate(&f.store.legacy, &f.root).unwrap().is_empty());
+        assert!(!f.store.legacy.exists(), "no file, nothing written");
+        // The earliest format, a flat list of links, becomes an Inbox board.
+        fs::write(&f.store.legacy, r#"[{"url":"https://a.com/x","added":5}]"#).unwrap();
+        let written = migrate(&f.store.legacy, &f.root).unwrap();
+        assert_eq!(written, [f.root.join("Inbox.later")]);
+        assert_eq!(keys(&read(&written[0]).unwrap()), ["https://a.com/x"]);
+        assert!(migrate(&f.store.legacy, &f.root).unwrap().is_empty());
+        // An untouched empty Inbox is not copied.
+        let g = fixture();
+        fs::write(
+            &g.store.legacy,
+            r#"{"boards":[{"id":"inbox","name":"Inbox","items":[]}]}"#,
+        )
+        .unwrap();
+        assert!(migrate(&g.store.legacy, &g.root).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&g.root).unwrap().count(), 0);
+        assert_eq!(parse_legacy(&g.store.legacy).unwrap().0.migrated, ["inbox"]);
+    }
+
+    #[test]
+    fn board_names_become_safe_file_names() {
+        assert_eq!(file_stem("Reading"), "Reading");
+        assert_eq!(file_stem("a/b\\c"), "a-b-c");
+        assert_eq!(file_stem("  .hidden. "), "hidden");
+        assert_eq!(file_stem("..."), "Board");
+        assert_eq!(file_stem("CON"), "CON board");
     }
 }

@@ -1,10 +1,14 @@
-import { api, split, trashName, type Tree } from "./api";
-import { showMenu, type MenuItem } from "./menu";
+// The sidebar: one list of the workspace, Discord style. Folders are collapsible
+// categories, notes and Later boards are channels inside them, each with a small icon
+// saying which it is. Notes open in the editor; boards open as a card board (later.ts).
+import { api, isBoard, split, trashName, type Tree } from "./api";
+import { showMenu, closeMenu, menuOpenFrom, type MenuItem } from "./menu";
 import { Later, type LaterHost } from "./later";
 
 /** What the sidebar needs from the editor window. */
-export type Host = LaterHost & {
+export type Host = Omit<LaterHost, "boards" | "newBoard"> & {
   open(rel: string): Promise<void>;
+  /** The open note, whether or not a board is showing over it. */
   current(): string | null;
   /** Saves pending edits before the file system changes underneath them. */
   flush(): Promise<void>;
@@ -19,10 +23,10 @@ export type Host = LaterHost & {
   spaces(anchor: HTMLElement): void;
 };
 
-type Entry = { name: string; path: string; dir: boolean; kids: Entry[] };
-type Edit = { kind: "rename" | "note" | "folder"; path: string; folder: string };
-type Tab = "notes" | "later";
-type Memory = { open?: boolean; width?: number; expanded?: string[]; last?: string; tab?: Tab };
+type Kind = "dir" | "note" | "board";
+type Entry = { name: string; path: string; kind: Kind; kids: Entry[] };
+type Edit = { kind: "rename" | "note" | "board" | "folder"; path: string; folder: string };
+type Memory = { open?: boolean; width?: number; collapsed?: string[]; last?: string };
 
 /** Per-workspace UI state kept in the webview's local storage. */
 export function memory(root: string) {
@@ -41,31 +45,41 @@ export function memory(root: string) {
   };
 }
 
+const svg = (d: string) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
+/** Channel icons, also used by quick open. */
+export const noteIcon = svg("M6.6 2.5L5 13.5M11 2.5L9.4 13.5M3 5.8h10.5M2.5 10.2H13");
+export const boardIcon = svg("M4.5 2.5h7c.3 0 .5.2.5.5v10.5L8 11l-4 2.5V3c0-.3.2-.5.5-.5z");
+const plus = svg("M8 3.5v9M3.5 8h9");
+const chevron = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>';
+
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const reveal = /Windows/i.test(navigator.userAgent) ? "Show in File Explorer" : "Show in file manager";
 const parentOf = (path: string) => split(path).folder;
 const join = (folder: string, name: string) => (folder ? folder + "/" : "") + name;
-const chevron =
-  '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>';
+const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+/** Folders become categories; within one, channels come first, then sub-categories. */
 function build(tree: Tree): Entry[] {
-  const root: Entry = { name: "", path: "", dir: true, kids: [] };
+  const root: Entry = { name: "", path: "", kind: "dir", kids: [] };
   const dirs = new Map<string, Entry>([["", root]]);
   const dir = (path: string): Entry => {
     let node = dirs.get(path);
     if (node) return node;
-    node = { name: path.slice(path.lastIndexOf("/") + 1), path, dir: true, kids: [] };
+    node = { name: leaf(path), path, kind: "dir", kids: [] };
     dir(parentOf(path)).kids.push(node);
     dirs.set(path, node);
     return node;
   };
   tree.dirs.forEach(dir);
-  for (const note of tree.notes) {
-    const { folder, name } = split(note);
-    dir(folder).kids.push({ name, path: note, dir: false, kids: [] });
-  }
+  for (const [list, kind] of [[tree.notes, "note"], [tree.boards, "board"]] as const)
+    for (const file of list) {
+      const { folder, name } = split(file);
+      dir(folder).kids.push({ name, path: file, kind, kids: [] });
+    }
   const sort = (n: Entry) => {
-    n.kids.sort((a, b) => (a.dir === b.dir ? collator.compare(a.name, b.name) : a.dir ? -1 : 1));
+    n.kids.sort((a, b) =>
+      (a.kind === "dir") === (b.kind === "dir") ? collator.compare(a.name, b.name) : a.kind === "dir" ? 1 : -1,
+    );
     n.kids.forEach(sort);
   };
   sort(root);
@@ -73,9 +87,9 @@ function build(tree: Tree): Entry[] {
 }
 
 export class Sidebar {
-  private tree: Tree = { dirs: [], notes: [] };
+  private tree: Tree = { dirs: [], notes: [], boards: [] };
   private nodes: Entry[] = [];
-  private expanded: Set<string>;
+  private collapsed: Set<string>;
   private focused: string | null = null;
   private editing: Edit | null = null;
   private transient = false;
@@ -84,7 +98,6 @@ export class Sidebar {
   private list: HTMLElement;
   private store: ReturnType<typeof memory>;
   private later: Later;
-  private tab: Tab = "notes";
 
   constructor(
     private el: HTMLElement,
@@ -94,32 +107,29 @@ export class Sidebar {
   ) {
     this.store = memory(root);
     const saved = this.store.get();
-    this.expanded = new Set(saved.expanded ?? []);
+    this.collapsed = new Set(saved.collapsed ?? []);
     el.innerHTML = `
       <div class="side-head" data-tauri-drag-region>
         <button class="space" type="button" aria-haspopup="menu" aria-expanded="false"><span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.5l3 3 3-3"/></svg></button>
-        <button class="icon" data-act="note" aria-label="New note" title="New note (Ctrl+N)"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
-        <button class="icon" data-act="folder" aria-label="New folder" title="New folder"><svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/><path d="M8 7.2v3.6M6.2 9h3.6"/></svg></button>
-        <button class="icon" data-act="board" aria-label="New board" title="New board" hidden><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+        <button class="icon" data-act="new" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="New" title="New">${plus}</button>
       </div>
-      <div class="side-tabs" role="tablist" aria-label="Sidebar">
-        <button class="icon" role="tab" data-tab="notes" aria-label="Notes" title="Notes"><svg viewBox="0 0 16 16"><path d="M4 2.5h5.5l3 3V13c0 .3-.2.5-.5.5H4c-.3 0-.5-.2-.5-.5V3c0-.3.2-.5.5-.5z"/><path d="M9.5 2.5v3h3M6 8.5h4M6 11h4"/></svg></button>
-        <button class="icon" role="tab" data-tab="later" aria-label="Later" title="Later"><svg viewBox="0 0 16 16"><path d="M4.5 2.5h7c.3 0 .5.2.5.5v10.5L8 11l-4 2.5V3c0-.3.2-.5.5-.5z"/></svg></button>
-      </div>
-      <div id="tree" role="tree" aria-label="Notes"></div>
-      <div class="later" role="tabpanel" aria-label="Later" hidden></div>
+      <div id="tree" role="tree" aria-label="Notes and boards"></div>
       <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>`;
     const space = el.querySelector<HTMLButtonElement>(".space")!;
     space.onclick = () => host.spaces(space);
     this.label(name, root);
     this.list = el.querySelector("#tree")!;
-    this.later = new Later(el.querySelector(".later")!, host);
-    for (const b of el.querySelectorAll<HTMLElement>("[data-tab]"))
-      b.onclick = () => this.show(b.dataset.tab as Tab, true);
-    this.show(saved.tab ?? "notes", false);
-    el.querySelector<HTMLElement>("[data-act=note]")!.onclick = () => this.create("note", this.target());
-    el.querySelector<HTMLElement>("[data-act=folder]")!.onclick = () => this.create("folder", this.target());
-    el.querySelector<HTMLElement>("[data-act=board]")!.onclick = () => this.later.create();
+    this.later = new Later({
+      ...host,
+      board: (rel) => {
+        host.board(rel);
+        this.render();
+      },
+      boards: () => this.tree.boards,
+      newBoard: (near) => this.create("board", parentOf(near)),
+    });
+    const add = el.querySelector<HTMLElement>("[data-act=new]")!;
+    add.onclick = () => this.newMenu(add, this.target());
     this.width(saved.width ?? 248);
     this.wire();
     this.toggle(saved.open ?? true, false);
@@ -132,13 +142,14 @@ export class Sidebar {
     space.setAttribute("aria-label", `Workspace ${name}, switch workspace`);
   }
 
-  /** Points the sidebar at another workspace; Later boards are global and stay. */
+  /** Points the sidebar at another workspace. */
   setRoot(name: string, root: string) {
+    this.later.close();
     this.store = memory(root);
-    this.expanded = new Set(this.store.get().expanded ?? []);
+    this.collapsed = new Set(this.store.get().collapsed ?? []);
     this.focused = null;
     this.editing = null;
-    this.tree = { dirs: [], notes: [] };
+    this.tree = { dirs: [], notes: [], boards: [] };
     this.nodes = [];
     this.label(name, root);
     this.render();
@@ -151,17 +162,30 @@ export class Sidebar {
   setTree(tree: Tree) {
     this.tree = tree;
     // Pasted images live in attachments/; hide it unless someone keeps notes there.
-    const shown = tree.notes.some((n) => n.startsWith("attachments/"))
-      ? tree
-      : { ...tree, dirs: tree.dirs.filter((d) => d !== "attachments" && !d.startsWith("attachments/")) };
+    const inside = (p: string) => p.startsWith("attachments/");
+    const shown =
+      tree.notes.some(inside) || tree.boards.some(inside)
+        ? tree
+        : { ...tree, dirs: tree.dirs.filter((d) => d !== "attachments" && !inside(d)) };
     this.nodes = build(shown);
+    // A board deleted or moved outside the app closes.
+    const board = this.later.current;
+    if (board && !tree.boards.includes(board)) this.later.close();
     this.render();
   }
 
-  /** Re-renders, expanding folders so the open note is visible. */
+  /** The note or board showing in the main pane. */
+  showing() {
+    return this.later.current ?? this.host.current();
+  }
+  private shown() {
+    return this.showing();
+  }
+
+  /** Re-renders, opening categories so the open note or board is visible. */
   mark() {
-    const current = this.host.current();
-    if (current) for (let f = parentOf(current); f; f = parentOf(f)) this.expanded.add(f);
+    const shown = this.shown();
+    if (shown) for (let f = parentOf(shown); f; f = parentOf(f)) this.collapsed.delete(f);
     this.render();
     this.list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }
@@ -172,34 +196,33 @@ export class Sidebar {
     this.host.toggled(open);
   }
 
-  /** Switches between the note tree and the Later queue. */
-  show(tab: Tab, persist: boolean) {
-    this.tab = tab;
-    for (const b of this.el.querySelectorAll<HTMLElement>("[data-tab]"))
-      b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-    this.list.hidden = tab !== "notes";
-    this.el.querySelector<HTMLElement>(".later")!.hidden = tab !== "later";
-    this.el
-      .querySelectorAll<HTMLElement>(".side-head .icon")
-      .forEach((b) => (b.hidden = (b.dataset.act === "board") !== (tab === "later")));
-    // Choosing Later shows its board; going back to Notes restores the editor.
-    if (tab === "later") this.later.show(persist);
-    else this.later.close();
-    if (persist) this.store.set({ tab });
+  /** Shows the board at `rel` in the main pane. */
+  async openBoard(rel: string, focus = true) {
+    try {
+      await this.host.flush();
+      await this.later.open(rel, focus);
+      this.mark();
+    } catch (e) {
+      this.host.fail(e);
+    }
   }
 
-  /** Restores the editor if a Later board is showing in its place. */
+  /** Restores the editor if a board is showing in its place. */
   closeBoard() {
     this.later.close();
   }
 
+  /** Re-reads the open board after its file changed on disk. */
+  boardChanged(rel: string) {
+    this.later.changed(rel);
+  }
+
   focus() {
     if (!this.visible) this.toggle(true);
-    if (this.tab === "later") return this.later.focus();
     const row =
       this.row(this.focused) ??
       this.list.querySelector<HTMLElement>('[aria-selected="true"]') ??
-      this.list.querySelector<HTMLElement>(".row");
+      this.list.querySelector<HTMLElement>(".row[data-path]");
     row?.focus();
   }
 
@@ -207,15 +230,17 @@ export class Sidebar {
     return node instanceof Element && this.el.contains(node);
   }
 
-  /** Starts inline naming of a new note or folder inside `folder`. */
-  create(kind: "note" | "folder", folder: string) {
+  private reveal(path: string) {
+    for (let f = path; f; f = parentOf(f)) this.collapsed.delete(f);
+  }
+
+  /** Starts inline naming of a new note, board or folder inside `folder`. */
+  create(kind: "note" | "board" | "folder", folder: string) {
     if (!this.visible) {
       this.transient = true;
       this.toggle(true, false);
     }
-    if (this.tab !== "notes") this.show("notes", true);
-    if (folder) this.expanded.add(folder);
-    for (let f = parentOf(folder); f; f = parentOf(f)) this.expanded.add(f);
+    this.reveal(folder);
     this.editing = { kind, path: "", folder };
     this.render();
   }
@@ -225,15 +250,14 @@ export class Sidebar {
       this.transient = true;
       this.toggle(true, false);
     }
-    if (this.tab !== "notes") this.show("notes", true);
-    for (let f = parentOf(path); f; f = parentOf(f)) this.expanded.add(f);
+    this.reveal(parentOf(path));
     this.editing = { kind: "rename", path, folder: parentOf(path) };
     this.render();
   }
 
   async remove(path: string) {
     const dir = this.tree.dirs.includes(path);
-    const name = dir ? path.slice(path.lastIndexOf("/") + 1) : split(path).name;
+    const name = dir ? leaf(path) : split(path).name;
     const ok = await this.host.confirm(
       `Move “${name}” to the ${trashName}?`,
       "You can restore it from there.",
@@ -244,6 +268,7 @@ export class Sidebar {
       const current = this.host.current();
       if (current && (current === path || current.startsWith(path + "/"))) await this.host.flush();
       const tree = await api.trash(path);
+      this.later.removed(path);
       this.host.removed(path);
       this.setTree(tree);
     } catch (e) {
@@ -251,12 +276,29 @@ export class Sidebar {
     }
   }
 
-  /** The folder new items go into: the focused folder, else the open note's folder. */
+  /** The folder new items go into: the focused category, else the open item's folder. */
   private target() {
     const f = this.focused;
     if (f && this.contains(document.activeElement)) return this.tree.dirs.includes(f) ? f : parentOf(f);
-    const current = this.host.current();
-    return current ? parentOf(current) : "";
+    const shown = this.shown();
+    return shown ? parentOf(shown) : "";
+  }
+
+  /** New note, board or folder inside `folder`, from a "+" button. */
+  private newMenu(anchor: HTMLElement, folder: string) {
+    if (menuOpenFrom(anchor)) return closeMenu();
+    const r = anchor.getBoundingClientRect();
+    showMenu(
+      r.left,
+      r.bottom + 2,
+      [
+        { label: "New note", keys: "Ctrl+N", run: () => this.create("note", folder) },
+        { label: "New board", run: () => this.create("board", folder) },
+        { label: "New folder", run: () => this.create("folder", folder) },
+      ],
+      (e) => this.host.fail(e),
+      { anchor },
+    );
   }
 
   private width(px: number) {
@@ -275,12 +317,13 @@ export class Sidebar {
 
   private render() {
     const frag = document.createDocumentFragment();
-    const current = this.host.current();
+    const shown = this.shown();
     const edit = this.editing;
-    const input = (depth: number, value: string, placeholder: string) => {
+    const input = (depth: number, value: string, placeholder: string, kind: Kind) => {
       const row = document.createElement("div");
-      row.className = "row editing";
+      row.className = "row editing" + (kind === "dir" ? " category" : "");
       row.style.setProperty("--depth", String(depth));
+      if (kind !== "dir") row.insertAdjacentHTML("afterbegin", `<span class="glyph">${kind === "board" ? boardIcon : noteIcon}</span>`);
       const field = document.createElement("input");
       field.value = value;
       field.placeholder = placeholder;
@@ -289,13 +332,28 @@ export class Sidebar {
       row.append(field);
       return row;
     };
-    const fresh = (depth: number) =>
-      input(depth, "", edit!.kind === "note" ? "Note name" : "Folder name");
+    const fresh = (depth: number) => {
+      const kind = edit!.kind;
+      return kind === "folder"
+        ? input(depth, "", "Folder name", "dir")
+        : input(depth, "", kind === "board" ? "Board name" : "Note name", kind === "board" ? "board" : "note");
+    };
     const walk = (nodes: Entry[], depth: number) => {
+      // New files go before the sub-categories, new folders after them.
+      const add = (folder: string, where: "files" | "dirs") => {
+        if (!edit || edit.kind === "rename" || edit.folder !== folder) return;
+        if ((edit.kind === "folder") === (where === "dirs")) frag.append(fresh(depth));
+      };
+      const folder = nodes.length ? parentOf(nodes[0].path) : null;
+      let dirsStarted = false;
       for (const n of nodes) {
+        if (n.kind === "dir" && !dirsStarted && folder !== null) {
+          dirsStarted = true;
+          add(folder, "files");
+        }
         if (edit?.kind === "rename" && edit.path === n.path) {
-          frag.append(input(depth, n.name, "New name"));
-          if (n.dir && this.expanded.has(n.path)) walk(n.kids, depth + 1);
+          frag.append(input(depth, n.name, "New name", n.kind));
+          if (n.kind === "dir" && !this.collapsed.has(n.path)) walk(n.kids, depth + 1);
           continue;
         }
         const row = document.createElement("div");
@@ -306,33 +364,58 @@ export class Sidebar {
         row.style.setProperty("--depth", String(depth));
         row.tabIndex = -1;
         row.draggable = true;
-        if (n.dir) {
-          row.dataset.dir = "";
-          row.setAttribute("aria-expanded", String(this.expanded.has(n.path)));
-          row.insertAdjacentHTML("afterbegin", chevron);
-        } else row.setAttribute("aria-selected", String(n.path === current));
         const label = document.createElement("span");
         label.className = "name";
         label.textContent = n.name;
+        if (n.kind === "dir") {
+          const open = !this.collapsed.has(n.path);
+          row.classList.add("category");
+          row.dataset.dir = "";
+          row.setAttribute("aria-expanded", String(open));
+          row.insertAdjacentHTML("afterbegin", chevron);
+          row.append(label);
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "add";
+          b.tabIndex = -1;
+          b.title = `New in ${n.name}`;
+          b.setAttribute("aria-label", `New in ${n.name}`);
+          b.setAttribute("aria-haspopup", "menu");
+          b.innerHTML = plus;
+          row.append(b);
+          frag.append(row);
+          if (open) {
+            if (n.kids.length) walk(n.kids, depth + 1);
+            else if (edit && edit.kind !== "rename" && edit.folder === n.path) frag.append(fresh(depth + 1));
+          }
+          continue;
+        }
+        row.classList.add("channel");
+        row.dataset.kind = n.kind;
+        row.setAttribute("aria-selected", String(n.path === shown));
+        row.insertAdjacentHTML(
+          "afterbegin",
+          `<span class="glyph" title="${n.kind === "board" ? "Board" : "Note"}">${n.kind === "board" ? boardIcon : noteIcon}</span>`,
+        );
         row.append(label);
         frag.append(row);
-        if (n.dir && this.expanded.has(n.path)) {
-          if (edit && edit.kind !== "rename" && edit.folder === n.path) frag.append(fresh(depth + 1));
-          walk(n.kids, depth + 1);
-        }
+      }
+      if (folder !== null) {
+        if (!dirsStarted) add(folder, "files");
+        add(folder, "dirs");
       }
     };
-    if (edit && edit.kind !== "rename" && edit.folder === "") frag.append(fresh(0));
+    if (!this.nodes.length && edit && edit.kind !== "rename" && edit.folder === "") frag.append(fresh(0));
     walk(this.nodes, 0);
     if (!this.nodes.length && !edit) {
       const hint = document.createElement("p");
       hint.className = "side-empty";
-      hint.textContent = "No notes yet. Press Ctrl+N to write one.";
+      hint.textContent = "Nothing here yet. Press Ctrl+N to write a note.";
       frag.append(hint);
     }
     this.list.replaceChildren(frag);
     const rows = this.rows();
-    const tab = this.row(this.focused) ?? this.row(current) ?? rows[0];
+    const tab = this.row(this.focused) ?? this.row(shown) ?? rows[0];
     if (tab) tab.tabIndex = 0;
     const field = this.list.querySelector<HTMLInputElement>(".editing input");
     if (field) this.edit(field);
@@ -368,41 +451,44 @@ export class Sidebar {
     field.onblur = () => finish(true);
   }
 
-  private untitled(folder: string) {
+  private untitled(folder: string, board: boolean) {
+    const taken = board ? this.tree.boards : this.tree.notes;
+    const base = board ? "Untitled board" : "Untitled";
     for (let i = 1; ; i++) {
-      const name = i === 1 ? "Untitled" : `Untitled ${i}`;
-      if (!this.tree.notes.includes(join(folder, name + ".md"))) return name;
+      const name = i === 1 ? base : `${base} ${i}`;
+      if (!taken.includes(join(folder, name + (board ? ".later" : ".md")))) return name;
     }
   }
 
   private async commit(edit: Edit, value: string) {
     try {
       if (edit.kind === "note") {
-        const r = await api.createNote(join(edit.folder, value || this.untitled(edit.folder)));
+        const r = await api.createNote(join(edit.folder, value || this.untitled(edit.folder, false)));
         this.setTree(r.tree);
         await this.host.open(r.rel);
         this.host.focusEditor();
+      } else if (edit.kind === "board") {
+        const r = await api.createBoard(join(edit.folder, value || this.untitled(edit.folder, true)));
+        this.setTree(r.tree);
+        this.focused = r.rel;
+        await this.openBoard(r.rel);
       } else if (edit.kind === "folder") {
         if (!value) return this.render();
         const path = join(edit.folder, value);
-        this.expanded.add(path);
         this.setTree(await api.createFolder(path));
         this.focused = path;
         this.row(path)?.focus();
       } else {
         const dir = this.tree.dirs.includes(edit.path);
         const { name, file } = split(edit.path);
-        if (!value || value === (dir ? edit.path.slice(edit.path.lastIndexOf("/") + 1) : name))
-          return this.render();
-        // Keep the note's own extension unless the new name supplies one.
-        const ext = dir || /\.(md|markdown)$/i.test(value) ? "" : file.slice(name.length);
+        if (!value || value === (dir ? leaf(edit.path) : name)) return this.render();
+        // Keep the file's own extension unless the new name supplies one.
+        const ext = dir || /\.(md|markdown|later)$/i.test(value) ? "" : file.slice(name.length);
         const current = this.host.current();
         if (current && (current === edit.path || current.startsWith(edit.path + "/"))) await this.host.flush();
         const r = await api.rename(edit.path, join(edit.folder, value + ext));
         this.updatedLinks(r.updated);
-        if (dir && this.expanded.delete(edit.path)) this.expanded.add(r.rel);
-        this.host.moved(edit.path, r.rel);
-        this.focused = r.rel;
+        this.renamed(edit.path, r.rel);
         this.setTree(r.tree);
         this.row(r.rel)?.focus();
       }
@@ -413,34 +499,50 @@ export class Sidebar {
     }
   }
 
+  /** Carries collapsed state, the open board and the editor's paths across a move. */
+  private renamed(from: string, to: string) {
+    const map = (x: string) => (x === from ? to : x.startsWith(from + "/") ? to + x.slice(from.length) : x);
+    this.collapsed = new Set([...this.collapsed].map(map));
+    this.later.moved(from, to);
+    this.host.moved(from, to);
+    this.focused = to;
+  }
+
   private updatedLinks(count: number) {
     if (count) this.host.notify(`Updated links in ${count} ${count === 1 ? "note" : "notes"}`);
   }
 
   private persist() {
-    this.store.set({ expanded: [...this.expanded] });
+    this.store.set({ collapsed: [...this.collapsed] });
   }
 
-  private flip(path: string, open = !this.expanded.has(path)) {
-    if (open) this.expanded.add(path);
-    else this.expanded.delete(path);
+  private flip(path: string, open = this.collapsed.has(path)) {
+    if (open) this.collapsed.delete(path);
+    else this.collapsed.add(path);
     this.persist();
     this.render();
     this.row(path)?.focus();
   }
 
+  /** Opens a note in the editor or a board in its place. */
+  private activate(path: string, focus: boolean) {
+    if (isBoard(path)) return this.openBoard(path, focus);
+    return this.host.open(path).then(
+      () => focus && this.host.focusEditor(),
+      (err) => this.host.fail(err),
+    );
+  }
+
   private async move(from: string, folder: string) {
-    const to = join(folder, from.slice(from.lastIndexOf("/") + 1));
+    const to = join(folder, leaf(from));
     if (to === from) return;
     try {
       const current = this.host.current();
       if (current && (current === from || current.startsWith(from + "/"))) await this.host.flush();
       const r = await api.rename(from, to);
       this.updatedLinks(r.updated);
-      if (this.expanded.delete(from)) this.expanded.add(r.rel);
-      if (folder) this.expanded.add(folder);
-      this.host.moved(from, r.rel);
-      this.focused = r.rel;
+      this.renamed(from, r.rel);
+      this.reveal(folder);
       this.setTree(r.tree);
       this.persist();
     } catch (e) {
@@ -452,9 +554,10 @@ export class Sidebar {
     const dir = path === null || this.tree.dirs.includes(path);
     const folder = path === null ? "" : dir ? path : parentOf(path);
     const items: MenuItem[] = [];
-    if (path !== null && !dir) items.push({ label: "Open", run: () => this.host.open(path) }, "-");
+    if (path !== null && !dir) items.push({ label: "Open", run: () => this.activate(path, true) }, "-");
     items.push(
       { label: "New note", keys: "Ctrl+N", run: () => this.create("note", folder) },
+      { label: "New board", run: () => this.create("board", folder) },
       { label: "New folder", run: () => this.create("folder", folder) },
     );
     if (path !== null)
@@ -478,8 +581,10 @@ export class Sidebar {
       const path = pathOf(e.target);
       if (path === null) return;
       this.focused = path;
+      const add = (e.target as Element).closest<HTMLElement>("button.add");
+      if (add) return this.newMenu(add, path);
       if (this.tree.dirs.includes(path)) this.flip(path);
-      else this.host.open(path).catch((err) => this.host.fail(err));
+      else this.activate(path, false);
     });
     list.addEventListener("focusin", (e) => {
       const path = pathOf(e.target);
@@ -502,7 +607,7 @@ export class Sidebar {
       const rows = this.rows(),
         i = rows.findIndex((r) => r.dataset.path === path),
         dir = this.tree.dirs.includes(path),
-        open = this.expanded.has(path);
+        open = !this.collapsed.has(path);
       const go = (r?: HTMLElement) => {
         e.preventDefault();
         r?.focus();
@@ -530,7 +635,7 @@ export class Sidebar {
         case " ":
           e.preventDefault();
           if (dir) this.flip(path);
-          else this.host.open(path).then(() => this.host.focusEditor(), (err) => this.host.fail(err));
+          else this.activate(path, true);
           return;
         case "F2":
           e.preventDefault();
@@ -550,7 +655,7 @@ export class Sidebar {
       }
     });
 
-    // Drag a row onto a folder (or empty space for the top level) to move it.
+    // Drag a row onto a category (or empty space for the top level) to move it.
     const dropFolder = (e: DragEvent) => {
       const path = pathOf(e.target);
       if (path === null) return "";
@@ -570,7 +675,7 @@ export class Sidebar {
       e.dataTransfer.effectAllowed = "copyMove";
       e.dataTransfer.setData("text/plain", path);
       // Dropping a note into the editor inserts a [[link]] to it.
-      if (!this.tree.dirs.includes(path)) e.dataTransfer.setData("application/x-narra-note", path);
+      if (this.tree.notes.includes(path)) e.dataTransfer.setData("application/x-narra-note", path);
     });
     list.addEventListener("dragover", (e) => {
       if (this.dragging === null) return;
@@ -582,10 +687,10 @@ export class Sidebar {
       if (target?.classList.contains("drop")) return;
       clear();
       target?.classList.add("drop");
-      // Hovering a closed folder opens it so deeper folders can be reached.
-      if (folder && !this.expanded.has(folder))
+      // Hovering a collapsed category opens it so deeper ones can be reached.
+      if (folder && this.collapsed.has(folder))
         this.hover = window.setTimeout(() => {
-          this.expanded.add(folder);
+          this.collapsed.delete(folder);
           this.render();
           this.row(folder)?.classList.add("drop");
         }, 650);

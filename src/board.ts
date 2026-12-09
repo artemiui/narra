@@ -1,4 +1,4 @@
-// The board view: one Later board laid out as a masonry of link and image cards in place
+// The board view: one Later board (a .later file in the workspace) laid out as a masonry of link and image cards in place
 // of the editor. Link cards reuse the link-preview cache and image cards show the stored
 // copy, so everything is a local file and nothing loads from remote sites in the webview.
 // Previews are fetched only for cards near the viewport, a few at a time; card nodes are
@@ -135,6 +135,8 @@ export class BoardView {
   private lightbox: HTMLDialogElement;
   private cards = new Map<string, HTMLElement>();
   private board: Board | null = null;
+  private rel: string | null = null;
+  private title = "";
   private seen = new Set<string>();
   private lazy: IntersectionObserver;
 
@@ -237,9 +239,12 @@ export class BoardView {
     if (!this.lightbox.open) this.lightbox.showModal();
   }
 
-  /** Shows `board`, reusing card nodes for items that were already on screen. */
-  show(board: Board) {
-    const switched = board.id !== this.board?.id;
+  /** Shows the board file `rel`, titled `name`, reusing card nodes for items that were
+   * already on screen. */
+  show(rel: string, name: string, board: Board) {
+    const switched = rel !== this.rel;
+    this.rel = rel;
+    this.title = name;
     this.board = board;
     if (switched) {
       this.seen = new Set(board.items.map(itemKey));
@@ -255,7 +260,7 @@ export class BoardView {
     const newest = [...board.items].sort((a, b) => b.added - a.added);
     const queued = newest.filter((i) => !i.done);
     const done = newest.filter((i) => i.done);
-    this.name.textContent = board.name;
+    this.name.textContent = this.title;
     this.count.textContent = queued.length ? `${queued.length} saved` : "";
     this.empty.hidden = queued.length > 0;
     this.done.hidden = !done.length;

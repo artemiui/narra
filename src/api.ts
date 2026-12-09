@@ -11,7 +11,8 @@ export type Buffer = {
   /** Workspace-relative path, with forward slashes, when the note is in the workspace. */
   rel: string | null;
 };
-export type Tree = { dirs: string[]; notes: string[] };
+/** Workspace-relative folders, notes (.md) and Later boards (.later). */
+export type Tree = { dirs: string[]; notes: string[]; boards: string[] };
 export type Hit = { path: string; indices: number[]; mtime: number };
 /** A folder the user has opened as a workspace; `available` is false when it's missing. */
 export type Space = { path: string; name: string; lastOpened: number; available: boolean };
@@ -32,8 +33,9 @@ export type LaterItem = { added: number; done: boolean } & (
 );
 /** A link's URL or an image's file name: what the Later commands take. */
 export const itemKey = (i: LaterItem) => (i.kind === "link" ? i.url : i.file);
-export type Board = { id: string; name: string; items: LaterItem[] };
-export type Boards = { boards: Board[] };
+/** The contents of a `.later` board file. */
+export type Board = { version: number; items: LaterItem[] };
+export const isBoard = (rel: string) => /\.later$/i.test(rel);
 export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
 /** One cell of a channel (a note file). `line` is where its body starts in the file. */
 export type Cell = { id: string; created: string; body: string; line: number };
@@ -67,17 +69,18 @@ export const api = {
   linkPreview: (url: string) => invoke<Preview>("link_preview", { url }),
   cachedImage: (url: string) => invoke<string>("cached_image", { url }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
-  laterList: () => invoke<Boards>("later_list"),
-  laterCreateBoard: (name: string) => invoke<Boards>("later_create_board", { name }),
-  laterRenameBoard: (id: string, name: string) => invoke<Boards>("later_rename_board", { id, name }),
-  laterDeleteBoard: (id: string) => invoke<Boards>("later_delete_board", { id }),
-  laterAdd: (board: string, url: string) => invoke<Boards>("later_add", { board, url }),
-  laterMove: (key: string, board: string) => invoke<Boards>("later_move", { key, board }),
-  laterSetDone: (key: string, done: boolean) => invoke<Boards>("later_set_done", { key, done }),
-  laterRemove: (key: string) => invoke<Boards>("later_remove", { key }),
+  // Boards are named by their workspace-relative path; each call returns that board.
+  createBoard: (rel: string) => invoke<Changed>("create_board", { rel }),
+  boardRead: (rel: string) => invoke<Board>("board_read", { rel }),
+  boardAdd: (board: string, url: string) => invoke<Board>("board_add", { board, url }),
+  /** Moves an item to the board `to`; returns `board`, the one it left. */
+  boardMove: (board: string, key: string, to: string) => invoke<Board>("board_move", { board, key, to }),
+  boardSetDone: (board: string, key: string, done: boolean) =>
+    invoke<Board>("board_set_done", { board, key, done }),
+  boardRemove: (board: string, key: string) => invoke<Board>("board_remove", { board, key }),
   /** Sends the image's bytes as the raw request body; Rust checks the type and size. */
-  laterAddImage: async (board: string, image: Blob) =>
-    invoke<Boards>("later_add_image", new Uint8Array(await image.arrayBuffer()), {
+  boardAddImage: async (board: string, image: Blob) =>
+    invoke<Board>("board_add_image", new Uint8Array(await image.arrayBuffer()), {
       headers: { "x-board": encodeURIComponent(board) },
     }),
   laterImages: () => invoke<string>("later_images"),

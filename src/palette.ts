@@ -10,6 +10,8 @@ export type Row = {
   code?: string;
   /** KaTeX source rendered as a leading glyph. */
   glyph?: string;
+  /** A small leading SVG icon (trusted markup), such as a note or board mark. */
+  icon?: string;
   /** UTF-16 offsets in `label` and `detail` to emphasize as matches. */
   marks?: number[];
   detailMarks?: number[];
@@ -121,6 +123,12 @@ export function choose(o: Chooser) {
         const glyph = document.createElement("i");
         katex.render(row.glyph, glyph, { throwOnError: false });
         btn.append(glyph);
+      }
+      if (row.icon) {
+        const icon = document.createElement("span");
+        icon.className = "row-icon";
+        icon.innerHTML = row.icon;
+        btn.append(icon);
       }
       const prefix = row.detail ? null : category.exec(row.label);
       const name = emphasize(row.label, row.marks, prefix ? prefix[0].length : 0);

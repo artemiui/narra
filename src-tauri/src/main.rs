@@ -294,12 +294,23 @@ fn attach(
 ) -> Result<(Arc<Workspace>, Debouncer<RecommendedWatcher>)> {
     // Images in the workspace render through the asset protocol.
     let _ = app.asset_protocol_scope().allow_directory(&root, true);
+    // Boards from the old global file move into the first workspace opened after the
+    // change, before the scan so they list right away.
+    if let Err(e) = later_file().and_then(|f| later::migrate(&f, &root)) {
+        eprintln!("Could not move Later boards into {}: {e}", root.display());
+    }
     let ws = Arc::new(Workspace::open(root));
-    let handle = app.clone();
-    let key = label.to_owned();
-    let watcher = workspace::watch(ws.clone(), move |tree| {
-        let _ = handle.emit_to(key.as_str(), "tree-changed", tree);
-    })?;
+    let (handle, board_handle) = (app.clone(), app.clone());
+    let (key, board_key) = (label.to_owned(), label.to_owned());
+    let watcher = workspace::watch(
+        ws.clone(),
+        move |tree| {
+            let _ = handle.emit_to(key.as_str(), "tree-changed", tree);
+        },
+        move |rel| {
+            let _ = board_handle.emit_to(board_key.as_str(), "board-changed", rel);
+        },
+    )?;
     Ok((ws, watcher))
 }
 /// Focuses the window for `root`, or opens a new workspace window for it.
@@ -880,44 +891,105 @@ async fn link_preview(url: String) -> Result<preview::Preview> {
         .await
         .map_err(err)?
 }
+/// The old global boards file, read only to migrate it (see later.rs).
 fn later_file() -> Result<PathBuf> {
     Ok(home()?.join("later.json"))
 }
-#[tauri::command]
-fn later_list() -> Result<later::Boards> {
-    later::list(&later_file()?)
+/// The shared folder of images saved on boards.
+fn later_images_dir() -> Result<PathBuf> {
+    Ok(home()?.join("later").join("images"))
+}
+/// A board in the window's workspace, with what changing it needs.
+fn board_of(docs: &Docs, label: &str, rel: &str) -> Result<(PathBuf, later::Store)> {
+    let ws = workspace_of(docs, label)?;
+    let path = ws.abs(rel)?;
+    if !workspace::is_board(&path) {
+        return Err("That isn't a board".into());
+    }
+    let mut roots: Vec<PathBuf> = saved().workspaces.into_iter().map(|k| k.path).collect();
+    if !roots.contains(&ws.root) {
+        roots.push(ws.root.clone());
+    }
+    let store = later::Store {
+        images: later_images_dir()?,
+        roots,
+        legacy: later_file()?,
+    };
+    Ok((path, store))
 }
 #[tauri::command]
-fn later_create_board(name: String) -> Result<later::Boards> {
-    later::create(&later_file()?, &name)
+async fn board_read(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    rel: String,
+) -> Result<later::Board> {
+    later::read(&board_of(&docs, window.label(), &rel)?.0)
 }
 #[tauri::command]
-fn later_rename_board(id: String, name: String) -> Result<later::Boards> {
-    later::rename(&later_file()?, &id, &name)
+async fn create_board(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    rel: String,
+) -> Result<Changed> {
+    let ws = workspace_of(&docs, window.label())?;
+    let rel = ws.create_board(&rel, &later::empty())?;
+    Ok(Changed {
+        rel,
+        tree: ws.tree(),
+        updated: 0,
+    })
 }
 #[tauri::command]
-fn later_delete_board(id: String) -> Result<later::Boards> {
-    later::delete(&later_file()?, &id)
+async fn board_add(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    board: String,
+    url: String,
+) -> Result<later::Board> {
+    let (path, store) = board_of(&docs, window.label(), &board)?;
+    store.add(&path, &url)
+}
+/// Moves an item to another board and returns the board it left.
+#[tauri::command]
+async fn board_move(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    board: String,
+    key: String,
+    to: String,
+) -> Result<later::Board> {
+    let (path, store) = board_of(&docs, window.label(), &board)?;
+    let (target, _) = board_of(&docs, window.label(), &to)?;
+    store.move_to(&path, &key, &target)
 }
 #[tauri::command]
-fn later_add(board: String, url: String) -> Result<later::Boards> {
-    later::add(&later_file()?, &board, &url)
+async fn board_set_done(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    board: String,
+    key: String,
+    done: bool,
+) -> Result<later::Board> {
+    let (path, store) = board_of(&docs, window.label(), &board)?;
+    store.set_done(&path, &key, done)
 }
 #[tauri::command]
-fn later_move(key: String, board: String) -> Result<later::Boards> {
-    later::move_to(&later_file()?, &key, &board)
-}
-#[tauri::command]
-fn later_set_done(key: String, done: bool) -> Result<later::Boards> {
-    later::set_done(&later_file()?, &key, done)
-}
-#[tauri::command]
-fn later_remove(key: String) -> Result<later::Boards> {
-    later::remove(&later_file()?, &key)
+async fn board_remove(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    board: String,
+    key: String,
+) -> Result<later::Board> {
+    let (path, store) = board_of(&docs, window.label(), &board)?;
+    store.remove(&path, &key)
 }
 /// Saves a pasted or dropped image, sent as the raw request body, on a board.
 #[tauri::command]
-async fn later_add_image(request: tauri::ipc::Request<'_>) -> Result<later::Boards> {
+async fn board_add_image(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<later::Board> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Expected image bytes".into());
     };
@@ -927,16 +999,16 @@ async fn later_add_image(request: tauri::ipc::Request<'_>) -> Result<later::Boar
         .and_then(|v| v.to_str().ok())
         .map(percent_decode)
         .ok_or("Missing board")?;
-    let file = later_file()?;
+    let (path, store) = board_of(&docs, window.label(), &board)?;
     let bytes = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || later::add_image(&file, &board, &bytes))
+    tauri::async_runtime::spawn_blocking(move || store.add_image(&path, &bytes))
         .await
         .map_err(err)?
 }
 /// The folder that holds saved images, for showing them as local files.
 #[tauri::command]
 fn later_images() -> Result<PathBuf> {
-    Ok(later::images_dir(&later_file()?))
+    later_images_dir()
 }
 /// Copies a saved image beside the open note, like a pasted one, and returns its link.
 #[tauri::command]
@@ -945,7 +1017,7 @@ fn later_attach_image(
     docs: State<'_, Docs>,
     file: String,
 ) -> Result<String> {
-    let path = later::image_path(&later_file()?, &file)?;
+    let path = later::image_path(&later_images_dir()?, &file)?;
     let bytes = fs::read(&path).map_err(err)?;
     save_beside_note(&window, &docs, &file, &bytes)
 }
@@ -1191,15 +1263,13 @@ fn run() -> Result<()> {
                 link_preview,
                 cached_image,
                 open_url,
-                later_list,
-                later_create_board,
-                later_rename_board,
-                later_delete_board,
-                later_add,
-                later_move,
-                later_set_done,
-                later_remove,
-                later_add_image,
+                create_board,
+                board_read,
+                board_add,
+                board_move,
+                board_set_done,
+                board_remove,
+                board_add_image,
                 later_images,
                 later_attach_image,
                 save_attachment,
@@ -1214,7 +1284,7 @@ fn run() -> Result<()> {
                     let _ = std::fs::create_dir_all(&cache);
                     let _ = app.asset_protocol_scope().allow_directory(&cache, true);
                 }
-                if let Ok(images) = later_file().map(|f| later::images_dir(&f)) {
+                if let Ok(images) = later_images_dir() {
                     let _ = std::fs::create_dir_all(&images);
                     let _ = app.asset_protocol_scope().allow_directory(&images, true);
                 }
