@@ -20,7 +20,7 @@ import { closeMenu, elide, menuOpenFrom, showMenu, type MenuItem } from "./menu"
 import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost } from "./links";
 import { syntaxTree } from "@codemirror/language";
 import { media, mediaPreview, type MediaHost } from "./media";
-import markSvg from "../brand/narra-mark.svg?raw";
+import markSvg from "../brand/narra-mark-animated.svg?raw";
 import { updates, checkForUpdates } from "./updates";
 
 const dialog = document.querySelector("dialog")!,

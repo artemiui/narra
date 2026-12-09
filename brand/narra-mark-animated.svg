@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="170 150 690 700">
+  <title>Narra</title>
+  <style>
+    /* Entrance Pop-in */
+    .narra-entrance {
+      transform-origin: 512px 512px;
+      animation: entrancePop 0.8s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+
+    /* Main Character Body Acting (9s multi-beat personality loop) */
+    .narra-character {
+      transform-origin: 512px 832px;
+      animation: characterLoop 9s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    }
+
+    /* Independent Sprout &amp; Leaf Secondary Motion (pivots cleanly inside the body) */
+    .narra-sprout {
+      transform-origin: 424px 450px;
+      animation: sproutPhysics 9s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    }
+
+    /* Expressive Eyes (Shift gaze, squint, widen, and blink) */
+    .narra-eyes-group {
+      animation: eyeGaze 9s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    }
+
+    .narra-eye-left, .narra-eye-right {
+      transform-origin: center;
+      transform-box: fill-box;
+      animation: eyeExpression 9s ease-in-out infinite;
+    }
+
+    @keyframes entrancePop {
+      0% {
+        opacity: 0;
+        transform: scale(0.75) translateY(40px) rotate(-4deg);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1) translateY(0) rotate(0deg);
+      }
+    }
+
+    @keyframes characterLoop {
+      /* Rest */
+      0%, 100% {
+        transform: translate(0px, 0px) rotate(0deg) scale(1, 1);
+      }
+      /* Beat 1: Curious lean forward &amp; look at user */
+      12% {
+        transform: translate(18px, -10px) rotate(4.5deg) scale(0.98, 1.02);
+      }
+      24% {
+        transform: translate(22px, -14px) rotate(5deg) scale(0.98, 1.02);
+      }
+      /* Beat 2: Playful head tilt back (pondering) */
+      38% {
+        transform: translate(-14px, -6px) rotate(-5.5deg) scale(1.01, 0.99);
+      }
+      50% {
+        transform: translate(-12px, -4px) rotate(-4.5deg) scale(1.01, 0.99);
+      }
+      /* Beat 3: Anticipation crouch -&gt; Happy bounce */
+      58% {
+        transform: translate(0px, 12px) rotate(0deg) scale(1.05, 0.93);
+      }
+      65% {
+        transform: translate(6px, -36px) rotate(2.5deg) scale(0.95, 1.06);
+      }
+      72% {
+        transform: translate(0px, 8px) rotate(-1deg) scale(1.03, 0.96);
+      }
+      /* Beat 4: Settle back into cozy rest */
+      80% {
+        transform: translate(0px, -4px) rotate(0.5deg) scale(0.99, 1.01);
+      }
+      88% {
+        transform: translate(0px, 0px) rotate(0deg) scale(1, 1);
+      }
+    }
+
+    @keyframes sproutPhysics {
+      0%, 100% {
+        transform: rotate(0deg) scale(1, 1);
+      }
+      /* Perks up and leans forward with follow-through */
+      15% {
+        transform: rotate(9deg) scale(1.02, 1.04);
+      }
+      26% {
+        transform: rotate(6deg) scale(1, 1.02);
+      }
+      /* Flops opposite way during head tilt */
+      41% {
+        transform: rotate(-11deg) scale(1, 0.98);
+      }
+      52% {
+        transform: rotate(-8deg) scale(1, 1);
+      }
+      /* Excited wiggle during the happy hop */
+      58% {
+        transform: rotate(0deg) scale(1.04, 0.92);
+      }
+      63% {
+        transform: rotate(-12deg) scale(0.98, 1.06);
+      }
+      68% {
+        transform: rotate(14deg) scale(0.98, 1.06);
+      }
+      73% {
+        transform: rotate(-8deg) scale(1.02, 0.97);
+      }
+      79% {
+        transform: rotate(4deg) scale(1, 1);
+      }
+      86% {
+        transform: rotate(0deg) scale(1, 1);
+      }
+    }
+
+    @keyframes eyeGaze {
+      0%, 100% {
+        transform: translate(0px, 0px);
+      }
+      /* Look slightly up and forward when curious */
+      12%, 24% {
+        transform: translate(14px, -12px);
+      }
+      /* Look up-left when pondering */
+      38%, 50% {
+        transform: translate(-16px, -16px);
+      }
+      /* Center-high during bounce */
+      65% {
+        transform: translate(4px, -14px);
+      }
+      80%, 92% {
+        transform: translate(0px, 2px);
+      }
+    }
+
+    @keyframes eyeExpression {
+      /* Relaxed sleepy slit */
+      0%, 8% {
+        transform: scaleY(1);
+      }
+      /* Curious wide open eyes */
+      14%, 24% {
+        transform: scaleY(1.65);
+      }
+      /* Quick alert blink */
+      27% {
+        transform: scaleY(0.12);
+      }
+      30%, 52% {
+        transform: scaleY(1.35);
+      }
+      /* Happy squint on bounce */
+      58% {
+        transform: scaleY(0.75);
+      }
+      64%, 70% {
+        transform: scaleY(1.55);
+      }
+      /* Sleepy double-blink before resting */
+      78% {
+        transform: scaleY(0.12);
+      }
+      81% {
+        transform: scaleY(1.1);
+      }
+      84% {
+        transform: scaleY(0.12);
+      }
+      88%, 100% {
+        transform: scaleY(1);
+      }
+    }
+
+    /* Hover interaction: perk up immediately if the user hovers over the icon */
+    svg:hover .narra-eye-left,
+    svg:hover .narra-eye-right {
+      transform: scaleY(1.75) !important;
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .narra-entrance,
+      .narra-character,
+      .narra-sprout,
+      .narra-eyes-group,
+      .narra-eye-left,
+      .narra-eye-right {
+        animation: none !important;
+      }
+    }
+  </style>
+<g class="narra-entrance">
+    <g class="narra-character">
+      
+      <path class="narra-sprout" fill="currentColor" d="
+        M 426 290
+        C 420 220, 355 186, 250 188
+        C 212 189, 200 205, 212 238
+        C 234 294, 298 320, 362 322
+        C 392 323, 404 345, 404 388
+        C 404 426, 398 446, 384 462
+        A 42 42 0 0 0 464 458
+        C 450 444, 444 426, 444 386
+        C 444 342, 464 322, 496 320
+        C 574 316, 636 274, 658 212
+        C 668 182, 652 162, 616 164
+        C 514 168, 448 216, 434 290
+        Z
+      " />
+
+      
+      <path fill="currentColor" d="
+        M 344 456
+        C 242 482, 188 552, 188 648
+        C 188 765, 286 832, 495 832
+        C 712 832, 836 764, 836 644
+        C 836 534, 742 454, 592 448
+        L 492 446
+        C 444 445, 392 447, 344 456
+        Z
+      " />
+
+      
+      <g class="narra-eyes-group">
+        <rect class="narra-eye-left" x="542" y="608" width="96" height="34" rx="17" ry="17" fill="var(--paper, #0e0e10)" />
+        <rect class="narra-eye-right" x="704" y="608" width="96" height="34" rx="17" ry="17" fill="var(--paper, #0e0e10)" />
+      </g>
+    </g>
+  </g>
+</svg>
