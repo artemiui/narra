@@ -13,9 +13,9 @@ import { engine, preview, inMath, insertTemplate, equationRanges } from "./edito
 import { structures } from "./commands/structures";
 import { symbols } from "./commands/symbols";
 import { appearance, settings, defaults, readPreferences, type Pref } from "./settings";
-import { api, native, split, trashName, type Buffer, type Session, type Space, type Tree } from "./api";
+import { api, isBoard, native, split, trashName, type Buffer, type Session, type Space, type Tree } from "./api";
 import { choose, type Row } from "./palette";
-import { Sidebar, memory } from "./sidebar";
+import { Sidebar, boardIcon, memory, noteIcon } from "./sidebar";
 import { closeMenu, elide, menuOpenFrom, showMenu, type MenuItem } from "./menu";
 import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost } from "./links";
 import { syntaxTree } from "@codemirror/language";
@@ -312,15 +312,21 @@ function putLine(url: string) {
   if (boardShown) toast(`Inserted into ${rel ? split(rel).name : "the open note"}`);
   else view.focus();
 }
-/** Swaps the editor for a Later board (its name) and back (null). */
-function showBoard(name: string | null) {
-  boardShown = name !== null;
+/** Swaps the editor for a Later board (its path) and back (null). */
+function showBoard(board: string | null) {
+  boardShown = board !== null;
   document.body.classList.toggle("boarding", boardShown);
-  if (name === null) label();
-  else {
-    title.replaceChildren(name);
-    document.title = [name, "Later", "Narra"].join(" — ");
+  if (board === null) return label();
+  const { folder, name } = split(board);
+  title.replaceChildren();
+  if (folder) {
+    const crumb = document.createElement("span");
+    crumb.className = "crumb";
+    crumb.textContent = folder.replaceAll("/", " / ") + " / ";
+    title.append(crumb);
   }
+  title.append(name);
+  document.title = [name, session.name, "Narra"].filter(Boolean).join(" — ");
 }
 /** Shows the welcome screen, the "no note open" screen, or the editor (null). */
 function screen(kind: "welcome" | "empty" | null, focus = true) {
@@ -384,8 +390,8 @@ function screen(kind: "welcome" | "empty" | null, focus = true) {
   };
   if (focus) list.querySelector("button")?.focus();
 }
-let knownTree: Tree = { dirs: [], notes: [] };
-const sidebarEmpty = () => !knownTree.notes.length;
+let knownTree: Tree = { dirs: [], notes: [], boards: [] };
+const sidebarEmpty = () => !knownTree.notes.length && !knownTree.boards.length;
 function setTree(tree: Tree) {
   knownTree = tree;
   sidebar?.setTree(tree);
@@ -701,31 +707,36 @@ function outline() {
 function finder() {
   if (!session.root) return spacesPalette();
   choose({
-    title: "Open note",
-    placeholder: "Note name",
+    title: "Open",
+    placeholder: "Note or board name",
     empty: "Type a name to create a note",
     onError: fail,
     alternate: createNamed,
     source: async (q) => {
       const hits = await api.find(q);
       const query = q.trim();
+      const shown = sidebar?.showing() ?? rel;
       const rows: Row[] = hits
-        // With nothing typed this lists recent notes, so Enter returns to the previous one.
-        .filter((h) => query || h.path !== rel)
+        // With nothing typed this lists recent notes and boards, so Enter returns to the previous one.
+        .filter((h) => query || h.path !== shown)
         .map((h) => {
           const { folder, name } = split(h.path);
           const offset = folder ? folder.length + 1 : 0;
+          const board = isBoard(h.path);
           return {
             label: name,
+            icon: board ? boardIcon : noteIcon,
             detail: folder,
             marks: h.indices.filter((i) => i >= offset).map((i) => i - offset),
             detailMarks: h.indices.filter((i) => i < folder.length),
             hint: query ? undefined : ago(h.mtime),
-            run: () => openNote(h.path),
+            run: () => (board ? sidebar!.openBoard(h.path) : openNote(h.path)),
           };
         });
       const want = query.replace(/\.(md|markdown)$/i, "").replace(/^\/+|\/+$/g, "");
-      const exact = hits.some((h) => h.path.replace(/\.(md|markdown)$/i, "").toLowerCase() === want.toLowerCase());
+      const exact = hits.some(
+        (h) => h.path.replace(/\.(md|markdown|later)$/i, "").toLowerCase() === want.toLowerCase(),
+      );
       if (want && !exact)
         rows.push({ label: `Create “${want}”`, hint: "Shift+Enter", run: () => createNamed(want) });
       return rows;
@@ -1078,7 +1089,10 @@ async function restoreLast() {
   const root = session.root!;
   setTree(await api.tree());
   const last = memory(root).get().last;
-  const first = last && knownTree.notes.includes(last) ? last : ((await api.find(""))[0]?.path ?? null);
+  const first =
+    last && knownTree.notes.includes(last)
+      ? last
+      : ((await api.find("")).find((h) => !isBoard(h.path))?.path ?? null);
   if (root !== session.root) return; // switched again meanwhile
   if (first) await openNote(first, "replace").catch(fail);
   else screen("empty");
@@ -1132,6 +1146,7 @@ async function start() {
     await listen<Buffer>("disk-change", (e) => reload(e.payload));
     await listen<Tree>("tree-changed", (e) => setTree(e.payload));
     await listen<string>("open-note", (e) => openNote(e.payload).catch(fail));
+    await listen<string>("board-changed", (e) => sidebar?.boardChanged(e.payload));
     await listen<Buffer>("moved", (e) => {
       path = e.payload.path;
       rel = e.payload.rel;

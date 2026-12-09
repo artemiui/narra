@@ -37,6 +37,38 @@ pub fn is_note(p: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
+/// A Later board: a `.later` JSON file of saved links and images (see later.rs).
+pub fn is_board(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("later"))
+}
+
+/// Notes and boards are what the sidebar lists.
+fn is_listed(p: &Path) -> bool {
+    is_note(p) || is_board(p)
+}
+
+/// Adds `.later` or `.md` unless `path` already has the extension of its kind.
+fn with_extension(mut path: PathBuf, board: bool) -> PathBuf {
+    let ok = if board { is_board(&path) } else { is_note(&path) };
+    if !ok {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(if board { ".later" } else { ".md" });
+        path.set_file_name(name);
+    }
+    path
+}
+
+/// A note or board path without its extension, as names are shown.
+fn stem_path(rel: &str) -> &str {
+    let len = rel.len();
+    if len > 6 && rel.is_char_boundary(len - 6) && rel[len - 6..].eq_ignore_ascii_case(".later") {
+        return &rel[..len - 6];
+    }
+    links::without_extension(rel)
+}
+
 /// Writes through a temporary file in the same folder, keeping existing permissions.
 pub fn atomic(path: &Path, text: &str) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing parent")?)
@@ -49,11 +81,12 @@ pub fn atomic(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Folder and note paths relative to the root, using forward slashes.
+/// Folder, note and board paths relative to the root, using forward slashes.
 #[derive(Clone, Serialize, PartialEq, Eq, Default)]
 pub struct Tree {
     pub dirs: Vec<String>,
     pub notes: Vec<String>,
+    pub boards: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -96,6 +129,9 @@ struct Note {
 #[derive(Default)]
 struct Index {
     notes: BTreeMap<String, Note>,
+    /// Boards are listed and found by name, never indexed for search or links; the value
+    /// is their modification time in nanoseconds.
+    boards: BTreeMap<String, u64>,
     dirs: BTreeSet<String>,
     names: Names,
 }
@@ -168,6 +204,9 @@ fn scan(root: &Path, previous: Option<&Index>) -> Index {
                         _ => load(entry.path(), stamp),
                     };
                     found.lock().unwrap().notes.insert(rel, note);
+                } else if kind.is_file() && is_board(entry.path()) {
+                    let mtime = entry.metadata().map_or(0, |m| stamp(&m).0);
+                    found.lock().unwrap().boards.insert(rel, mtime);
                 }
                 WalkState::Continue
             })
@@ -316,6 +355,7 @@ impl Workspace {
         Tree {
             dirs: index.dirs.iter().cloned().collect(),
             notes: index.notes.keys().cloned().collect(),
+            boards: index.boards.keys().cloned().collect(),
         }
     }
 
@@ -331,7 +371,9 @@ impl Workspace {
             scan(&self.root, Some(&index))
         };
         let mut index = self.index.write().unwrap();
-        let changed = fresh.dirs != index.dirs || !fresh.notes.keys().eq(index.notes.keys());
+        let changed = fresh.dirs != index.dirs
+            || !fresh.notes.keys().eq(index.notes.keys())
+            || !fresh.boards.keys().eq(index.boards.keys());
         *index = fresh;
         changed
     }
@@ -342,6 +384,16 @@ impl Workspace {
             return false;
         };
         let stamp = stamp(&meta);
+        if is_board(path) {
+            let mut index = self.index.write().unwrap();
+            return match index.boards.get_mut(rel) {
+                Some(t) if meta.is_file() => {
+                    *t = stamp.0;
+                    true
+                }
+                _ => false,
+            };
+        }
         {
             let index = self.index.read().unwrap();
             match index.notes.get(rel) {
@@ -359,51 +411,50 @@ impl Workspace {
         true
     }
 
-    /// Fuzzy-matches note paths. An empty query lists notes by most recent edit.
+    /// Fuzzy-matches note and board paths. An empty query lists them by most recent edit.
     pub fn find(&self, query: &str) -> Vec<Hit> {
         let index = self.index.read().unwrap();
-        let hit = |path: &String, note: &Note, indices| Hit {
+        let all = index
+            .notes
+            .iter()
+            .map(|(p, n)| (p, n.mtime))
+            .chain(index.boards.iter().map(|(p, t)| (p, *t)));
+        let hit = |path: &String, mtime: u64, indices| Hit {
             path: path.clone(),
             indices,
-            mtime: note.mtime / 1_000_000,
+            mtime: mtime / 1_000_000,
         };
         if query.trim().is_empty() {
-            let mut recent: Vec<_> = index.notes.iter().collect();
-            recent.sort_unstable_by(|a, b| b.1.mtime.cmp(&a.1.mtime).then_with(|| a.0.cmp(b.0)));
+            let mut recent: Vec<_> = all.collect();
+            recent.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
             return recent
                 .into_iter()
                 .take(FIND_LIMIT)
-                .map(|(path, note)| hit(path, note, Vec::new()))
+                .map(|(path, mtime)| hit(path, mtime, Vec::new()))
                 .collect();
         }
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
         let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
         let mut buf = Vec::new();
-        let mut scored: Vec<_> = index
-            .notes
-            .iter()
-            .filter_map(|(path, note)| {
-                let hay = Utf32Str::new(links::without_extension(path), &mut buf);
+        let mut scored: Vec<_> = all
+            .filter_map(|(path, mtime)| {
+                let hay = Utf32Str::new(stem_path(path), &mut buf);
                 pattern
                     .score(hay, &mut matcher)
-                    .map(|score| (score, path, note))
+                    .map(|score| (score, path, mtime))
             })
             .collect();
-        scored.sort_unstable_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then(b.2.mtime.cmp(&a.2.mtime))
-                .then(a.1.cmp(b.1))
-        });
+        scored.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.2.cmp(&a.2)).then(a.1.cmp(b.1)));
         scored.truncate(FIND_LIMIT);
         scored
             .into_iter()
-            .map(|(_, path, note)| {
-                let text = links::without_extension(path);
+            .map(|(_, path, mtime)| {
+                let text = stem_path(path);
                 let mut chars = Vec::new();
                 pattern.indices(Utf32Str::new(text, &mut buf), &mut matcher, &mut chars);
                 chars.sort_unstable();
                 chars.dedup();
-                hit(path, note, utf16_indices(text, &chars))
+                hit(path, mtime, utf16_indices(text, &chars))
             })
             .collect()
     }
@@ -554,26 +605,35 @@ impl Workspace {
 
     /// Creates an empty note, adding `.md` when the name has no Markdown extension.
     pub fn create_note(&self, rel: &str) -> Result<String> {
-        let mut path = self.abs(rel)?;
-        if !is_note(&path) {
-            let mut name = path.file_name().unwrap_or_default().to_os_string();
-            name.push(".md");
-            path.set_file_name(name);
-        }
+        self.create_file(rel, false, "")
+    }
+
+    /// Creates a board holding `text`, adding `.later` when the name lacks it.
+    pub fn create_board(&self, rel: &str, text: &str) -> Result<String> {
+        self.create_file(rel, true, text)
+    }
+
+    fn create_file(&self, rel: &str, board: bool, text: &str) -> Result<String> {
+        let path = with_extension(self.abs(rel)?, board);
+        let what = if board { "board" } else { "note" };
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
             .map_err(|e| match e.kind() {
-                std::io::ErrorKind::AlreadyExists => "A note with that name already exists".into(),
+                std::io::ErrorKind::AlreadyExists => {
+                    format!("A {what} with that name already exists")
+                }
                 _ => e.to_string(),
             })?;
+        file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        drop(file);
         self.rescan();
         self.rel(&path)
-            .ok_or_else(|| "The note was created outside the workspace".into())
+            .ok_or_else(|| format!("The {what} was created outside the workspace"))
     }
 
     pub fn create_folder(&self, rel: &str) -> Result<()> {
@@ -590,10 +650,8 @@ impl Workspace {
     pub fn rename(&self, from: &str, to: &str) -> Result<Renamed> {
         let source = self.abs(from)?;
         let mut target = self.abs(to)?;
-        if source.is_file() && is_note(&source) && !is_note(&target) {
-            let mut name = target.file_name().unwrap_or_default().to_os_string();
-            name.push(".md");
-            target.set_file_name(name);
+        if source.is_file() && is_listed(&source) {
+            target = with_extension(target, is_board(&source));
         }
         let unchanged = |rel: String| Renamed {
             source: source.clone(),
@@ -686,11 +744,13 @@ impl Workspace {
     }
 }
 
-/// Watches the whole workspace and calls `changed` with the new tree whenever notes or
-/// folders appear, disappear or move. Edits to existing notes only refresh their index.
+/// Watches the whole workspace and calls `changed` with the new tree whenever notes,
+/// boards or folders appear, disappear or move. Edits to existing notes only refresh their
+/// index; edits to an existing board also call `board` with its path.
 pub fn watch(
     ws: Arc<Workspace>,
     changed: impl Fn(Tree) + Send + 'static,
+    board: impl Fn(String) + Send + 'static,
 ) -> Result<Debouncer<RecommendedWatcher>> {
     let root = ws.root.clone();
     let mut debouncer = new_debouncer(
@@ -703,10 +763,13 @@ pub fn watch(
                     continue;
                 };
                 let is_dir = event.path.is_dir();
-                if !is_dir && event.path.exists() && !is_note(&event.path) {
+                if !is_dir && event.path.exists() && !is_listed(&event.path) {
                     continue; // images and other files do not appear in the tree
                 }
-                if !is_dir && is_note(&event.path) && ws.touch(&rel, &event.path) {
+                if !is_dir && is_listed(&event.path) && ws.touch(&rel, &event.path) {
+                    if is_board(&event.path) {
+                        board(rel);
+                    }
                     continue;
                 }
                 structural = true;
@@ -954,6 +1017,35 @@ mod tests {
         assert_eq!(ws.rename("inbox.md", "Inbox.md").unwrap().rel, "Inbox.md");
         ws.create_folder("projects").unwrap();
         assert!(ws.tree().dirs.contains(&"projects".to_owned()));
+    }
+
+    #[test]
+    fn boards_are_listed_found_and_renamed_like_notes() {
+        let (_d, ws) = fixture();
+        assert_eq!(ws.create_board("Reading", "{}").unwrap(), "Reading.later");
+        assert!(ws.create_board("Reading.later", "{}").is_err());
+        assert_eq!(read(&ws, "Reading.later"), "{}");
+        assert_eq!(ws.tree().boards, ["Reading.later"]);
+        assert!(!ws.tree().notes.iter().any(|n| n.ends_with(".later")));
+        let hits = ws.find("readng");
+        assert_eq!(hits[0].path, "Reading.later");
+        assert_eq!(hits[0].indices.len(), 6, "matched within the name, not the extension");
+        assert_eq!(ws.find("").len(), 5);
+        assert!(ws.search("{}").is_empty(), "boards are not searched as text");
+        // A new name without the extension keeps the board a board, also when moved.
+        let r = ws.rename("Reading.later", "physics/Videos").unwrap();
+        assert_eq!(r.rel, "physics/Videos.later");
+        assert_eq!(ws.tree().boards, ["physics/Videos.later"]);
+        ws.trash_free("physics/Videos.later");
+        assert!(ws.rescan());
+        assert!(ws.tree().boards.is_empty());
+    }
+
+    impl Workspace {
+        /// Deletes for good; tests must not fill the real Recycle Bin.
+        fn trash_free(&self, rel: &str) {
+            fs::remove_file(self.abs(rel).unwrap()).unwrap();
+        }
     }
 
     #[test]
