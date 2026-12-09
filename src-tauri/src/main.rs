@@ -161,7 +161,9 @@ fn window(app: &AppHandle, label: &str) -> Result<()> {
         .min_inner_size(420., 320.)
         .decorations(false)
         // HTML drag and drop moves notes in the sidebar and receives dropped images.
-        .disable_drag_drop_handler();
+        .disable_drag_drop_handler()
+        // Lets the Later board's paste button read the clipboard without a permission prompt.
+        .enable_clipboard_access();
     // Debug builds only: expose the webview over the DevTools protocol for UI automation.
     #[cfg(all(windows, debug_assertions))]
     let builder = match std::env::var("NARRA_DEBUG_PORT") {
@@ -659,19 +661,35 @@ fn later_file() -> Result<PathBuf> {
     Ok(home()?.join("later.json"))
 }
 #[tauri::command]
-fn later_list() -> Result<Vec<later::Item>> {
-    Ok(later::list(&later_file()?))
+fn later_list() -> Result<later::Boards> {
+    later::list(&later_file()?)
 }
 #[tauri::command]
-fn later_add(url: String) -> Result<Vec<later::Item>> {
-    later::add(&later_file()?, &url)
+fn later_create_board(name: String) -> Result<later::Boards> {
+    later::create(&later_file()?, &name)
 }
 #[tauri::command]
-fn later_set_done(url: String, done: bool) -> Result<Vec<later::Item>> {
+fn later_rename_board(id: String, name: String) -> Result<later::Boards> {
+    later::rename(&later_file()?, &id, &name)
+}
+#[tauri::command]
+fn later_delete_board(id: String) -> Result<later::Boards> {
+    later::delete(&later_file()?, &id)
+}
+#[tauri::command]
+fn later_add(board: String, url: String) -> Result<later::Boards> {
+    later::add(&later_file()?, &board, &url)
+}
+#[tauri::command]
+fn later_move(url: String, board: String) -> Result<later::Boards> {
+    later::move_to(&later_file()?, &url, &board)
+}
+#[tauri::command]
+fn later_set_done(url: String, done: bool) -> Result<later::Boards> {
     later::set_done(&later_file()?, &url, done)
 }
 #[tauri::command]
-fn later_remove(url: String) -> Result<Vec<later::Item>> {
+fn later_remove(url: String) -> Result<later::Boards> {
     later::remove(&later_file()?, &url)
 }
 /// A remote image from a note, downloaded once into the cache.
@@ -900,7 +918,11 @@ fn run() -> Result<()> {
                 cached_image,
                 open_url,
                 later_list,
+                later_create_board,
+                later_rename_board,
+                later_delete_board,
                 later_add,
+                later_move,
                 later_set_done,
                 later_remove,
                 save_attachment,
