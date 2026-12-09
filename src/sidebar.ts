@@ -98,10 +98,11 @@ export class Sidebar {
         <strong></strong>
         <button class="icon" data-act="note" aria-label="New note" title="New note (Ctrl+N)"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
         <button class="icon" data-act="folder" aria-label="New folder" title="New folder"><svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/><path d="M8 7.2v3.6M6.2 9h3.6"/></svg></button>
+        <button class="icon" data-act="board" aria-label="New board" title="New board" hidden><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
       </div>
       <div class="side-tabs" role="tablist" aria-label="Sidebar">
-        <button role="tab" data-tab="notes">Notes</button>
-        <button role="tab" data-tab="later">Later</button>
+        <button class="icon" role="tab" data-tab="notes" aria-label="Notes" title="Notes"><svg viewBox="0 0 16 16"><path d="M4 2.5h5.5l3 3V13c0 .3-.2.5-.5.5H4c-.3 0-.5-.2-.5-.5V3c0-.3.2-.5.5-.5z"/><path d="M9.5 2.5v3h3M6 8.5h4M6 11h4"/></svg></button>
+        <button class="icon" role="tab" data-tab="later" aria-label="Later" title="Later"><svg viewBox="0 0 16 16"><path d="M4.5 2.5h7c.3 0 .5.2.5.5v10.5L8 11l-4 2.5V3c0-.3.2-.5.5-.5z"/></svg></button>
       </div>
       <div id="tree" role="tree" aria-label="Notes"></div>
       <div class="later" role="tabpanel" aria-label="Later" hidden></div>
@@ -115,6 +116,7 @@ export class Sidebar {
     this.show(saved.tab ?? "notes", false);
     el.querySelector<HTMLElement>("[data-act=note]")!.onclick = () => this.create("note", this.target());
     el.querySelector<HTMLElement>("[data-act=folder]")!.onclick = () => this.create("folder", this.target());
+    el.querySelector<HTMLElement>("[data-act=board]")!.onclick = () => this.later.create();
     this.width(saved.width ?? 248);
     this.wire();
     this.toggle(saved.open ?? true, false);
@@ -155,9 +157,18 @@ export class Sidebar {
       b.setAttribute("aria-selected", String(b.dataset.tab === tab));
     this.list.hidden = tab !== "notes";
     this.el.querySelector<HTMLElement>(".later")!.hidden = tab !== "later";
-    this.el.querySelectorAll<HTMLElement>(".side-head .icon").forEach((b) => (b.hidden = tab !== "notes"));
-    if (tab === "later") this.later.show();
+    this.el
+      .querySelectorAll<HTMLElement>(".side-head .icon")
+      .forEach((b) => (b.hidden = (b.dataset.act === "board") !== (tab === "later")));
+    // Choosing Later shows its board; going back to Notes restores the editor.
+    if (tab === "later") this.later.show(persist);
+    else this.later.close();
     if (persist) this.store.set({ tab });
+  }
+
+  /** Restores the editor if a Later board is showing in its place. */
+  closeBoard() {
+    this.later.close();
   }
 
   focus() {
