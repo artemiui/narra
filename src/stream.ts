@@ -356,7 +356,7 @@ export class Stream {
   private layout() {
     const out: HTMLElement[] = this.cells.map((c, i) => {
       const n = this.node(c);
-      const label = `[${i + 1}]`;
+      const label = String(i + 1);
       if (n.index!.textContent !== label) {
         n.index!.textContent = label;
         n.setAttribute("aria-label", `Cell ${i + 1}`);
