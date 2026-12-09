@@ -1,12 +1,17 @@
 // The sidebar: one list of the workspace, Discord style. Folders are collapsible
 // categories, notes and Later boards are channels inside them, each with a small icon
 // saying which it is. Notes open in the editor; boards open as a card board (later.ts).
-import { api, isBoard, split, trashName, type Tree } from "./api";
+import { api, isBoard, split, type Restored, type TrashItem, type Tree } from "./api";
 import { showMenu, closeMenu, menuOpenFrom, type MenuItem } from "./menu";
 import { Later, type LaterHost } from "./later";
+import { TrashView, trashIcon } from "./trash";
 
 /** What the sidebar needs from the editor window. */
 export type Host = Omit<LaterHost, "boards" | "newBoard"> & {
+  /** The Trash view took the main pane (true) or gave it back (false). */
+  trash(open: boolean): void;
+  /** Opens a note and shows one of its cells. */
+  openCell(rel: string, id: string): Promise<void>;
   open(rel: string): Promise<void>;
   /** The open note, whether or not a board is showing over it. */
   current(): string | null;
@@ -18,7 +23,6 @@ export type Host = Omit<LaterHost, "boards" | "newBoard"> & {
   fail(e: unknown): void;
   focusEditor(): void;
   toggled(open: boolean): void;
-  notify(text: string): void;
   /** Opens the workspace menu under the header's name. */
   spaces(anchor: HTMLElement): void;
 };
@@ -98,6 +102,8 @@ export class Sidebar {
   private list: HTMLElement;
   private store: ReturnType<typeof memory>;
   private later: Later;
+  private trash: TrashView;
+  private trashRow: HTMLButtonElement;
 
   constructor(
     private el: HTMLElement,
@@ -114,6 +120,11 @@ export class Sidebar {
         <button class="icon" data-act="new" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="New" title="New">${plus}</button>
       </div>
       <div id="tree" role="tree" aria-label="Notes and boards"></div>
+      <div class="side-foot">
+        <button class="trash-row" type="button" aria-pressed="false" title="Deleted items, kept until you empty the Trash">
+          <span class="glyph">${trashIcon}</span><span class="name">Trash</span><span class="count"></span>
+        </button>
+      </div>
       <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>`;
     const space = el.querySelector<HTMLButtonElement>(".space")!;
     space.onclick = () => host.spaces(space);
@@ -128,6 +139,25 @@ export class Sidebar {
       boards: () => this.tree.boards,
       newBoard: (near) => this.create("board", parentOf(near)),
     });
+    this.trashRow = el.querySelector(".trash-row")!;
+    this.trashRow.onclick = () => this.openTrash();
+    this.trash = new TrashView({
+      confirm: host.confirm,
+      fail: host.fail,
+      flush: host.flush,
+      shown: (open) => {
+        this.trashRow.setAttribute("aria-pressed", String(open));
+        host.trash(open);
+        this.render();
+      },
+      count: (n) => {
+        const count = this.trashRow.querySelector(".count")!;
+        count.textContent = n ? String(n) : "";
+        this.trashRow.setAttribute("aria-label", n ? `Trash, ${n} ${n === 1 ? "item" : "items"}` : "Trash, empty");
+      },
+      restored: (r, item) => this.restored(r, item),
+    });
+    this.trash.refresh();
     const add = el.querySelector<HTMLElement>("[data-act=new]")!;
     add.onclick = () => this.newMenu(add, this.target());
     this.width(saved.width ?? 248);
@@ -145,6 +175,8 @@ export class Sidebar {
   /** Points the sidebar at another workspace. */
   setRoot(name: string, root: string) {
     this.later.close();
+    this.trash.close();
+    this.trash.refresh();
     this.store = memory(root);
     this.collapsed = new Set(this.store.get().collapsed ?? []);
     this.focused = null;
@@ -174,8 +206,9 @@ export class Sidebar {
     this.render();
   }
 
-  /** The note or board showing in the main pane. */
+  /** The note or board showing in the main pane; null while the Trash is. */
   showing() {
+    if (this.trash.isOpen) return null;
     return this.later.current ?? this.host.current();
   }
   private shown() {
@@ -200,6 +233,7 @@ export class Sidebar {
   async openBoard(rel: string, focus = true) {
     try {
       await this.host.flush();
+      this.trash.close();
       await this.later.open(rel, focus);
       this.mark();
     } catch (e) {
@@ -207,9 +241,39 @@ export class Sidebar {
     }
   }
 
-  /** Restores the editor if a board is showing in its place. */
+  /** Restores the editor if a board or the Trash is showing in its place. */
   closeBoard() {
     this.later.close();
+    this.trash.close();
+  }
+
+  /** Shows the Trash in the main pane. */
+  async openTrash() {
+    if (this.trash.isOpen) return this.trash.el.focus();
+    this.later.close();
+    await this.trash.show().catch((e) => this.host.fail(e));
+  }
+
+  /** Something was deleted or came back: re-read the Trash. */
+  trashChanged() {
+    this.trash.refresh();
+  }
+
+  private restored(r: Restored, item: TrashItem) {
+    this.setTree(r.tree);
+    const name = item.kind === "cell" ? "the cell" : `“${item.name}”`;
+    let open: (() => unknown) | undefined;
+    if (r.kind === "cell" && r.cell) open = () => this.host.openCell(r.rel, r.cell!);
+    else if (r.kind === "note") open = () => this.host.open(r.rel);
+    else if (r.kind === "board") open = () => this.openBoard(r.rel);
+    else {
+      this.reveal(r.rel);
+      this.focused = r.rel;
+      this.persist();
+      this.render();
+    }
+    const renamed = r.kind !== "cell" && r.rel !== item.origin ? ` as “${split(r.rel).file}”` : "";
+    this.host.notify(`Restored ${name}${renamed}`, open && (() => Promise.resolve(open()).catch(this.host.fail)), "Open");
   }
 
   /** Re-reads the open board after its file changed on disk. */
@@ -255,22 +319,31 @@ export class Sidebar {
     this.render();
   }
 
+  /** Moves a note, board or folder to the workspace's Trash, with Undo in the notice. */
   async remove(path: string) {
     const dir = this.tree.dirs.includes(path);
     const name = dir ? leaf(path) : split(path).name;
-    const ok = await this.host.confirm(
-      `Move “${name}” to the ${trashName}?`,
-      "You can restore it from there.",
-      `Move to ${trashName}`,
-    );
-    if (!ok) return;
     try {
       const current = this.host.current();
-      if (current && (current === path || current.startsWith(path + "/"))) await this.host.flush();
-      const tree = await api.trash(path);
+      const open = !!current && (current === path || current.startsWith(path + "/"));
+      if (open) await this.host.flush();
+      const wasBoard = this.later.current === path;
+      const { item, tree } = await api.trash(path);
       this.later.removed(path);
       this.host.removed(path);
       this.setTree(tree);
+      this.trashChanged();
+      this.host.notify(`Moved “${name}” to Trash`, () =>
+        api
+          .trashRestore(item.id)
+          .then(async (r) => {
+            this.setTree(r.tree);
+            this.trashChanged();
+            if (wasBoard) await this.openBoard(r.rel, false);
+            else if (open && current === path) await this.host.open(r.rel);
+          })
+          .catch((e) => this.host.fail(e)),
+      );
     } catch (e) {
       this.host.fail(e);
     }
@@ -566,7 +639,7 @@ export class Sidebar {
         { label: "Rename", keys: "F2", run: () => this.rename(path) },
         { label: reveal, run: () => api.reveal(path) },
         "-",
-        { label: `Move to ${trashName}`, keys: "Del", run: () => this.remove(path) },
+        { label: "Move to Trash", keys: "Del", run: () => this.remove(path) },
       );
     else items.push("-", { label: reveal, run: () => api.reveal(null) });
     showMenu(x, y, items, (e) => this.host.fail(e));

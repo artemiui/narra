@@ -52,7 +52,9 @@ For waiting invocations, the launcher binds a loopback TCP listener. The GUI con
 | open_note | Swap the window's note in place (or close it) |
 | create_note, create_folder | Create items, adding `.md` to note names without a Markdown extension |
 | rename_entry | Rename or move a note or folder and retarget every window whose note moved |
-| trash_entry | Move an item to the Recycle Bin or Trash |
+| trash_entry | Move a note, board or folder to the workspace Trash (`.narra/trash/`, see trash.rs) |
+| trash_list, trash_cell | List the Trash; keep a deleted cell with its neighbours' ids |
+| trash_restore, trash_delete | Put an item back (renaming on a clash), or delete one or all for good |
 | reveal_entry | Show an item in the system file manager |
 | open_workspace | Open a folder as a workspace, converting an empty welcome window in place |
 | search | Full-text search across every note |
@@ -66,7 +68,7 @@ For waiting invocations, the launcher binds a loopback TCP listener. The GUI con
 
 The `disk-change` event carries an updated buffer to its window. The `preferences` event broadcasts configuration to open windows. `tree-changed` carries a workspace's new folder and note list after notes or folders appear, disappear or move. `open-note` asks a workspace window to show a note, and `moved` tells a window its note's path changed.
 
-Workspace and file-system commands are `async`, so Tauri runs them on worker threads. A slow disk or the shell's Recycle Bin operation therefore never blocks the main thread that delivers events and input.
+Workspace and file-system commands are `async`, so Tauri runs them on worker threads. A slow disk therefore never blocks the main thread that delivers events and input.
 
 The frontend tracks local edit and saved revisions separately from the backend buffer version. Saves are serialized through a promise queue. A stale expected backend version returns the current buffer so the frontend can reload it.
 

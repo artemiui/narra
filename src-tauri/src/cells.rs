@@ -2,9 +2,11 @@
 //! introduced by a marker comment that Markdown renderers hide.
 //!
 //! ```text
-//! <!-- narra:cell id=k3j9x2pq created=2026-12-09T14:05:00+08:00 -->
+//! <!-- narra:cell id=k3j9x2pq created=2026-12-09T14:05:00+08:00 edited=2026-12-09T15:20:00+08:00 -->
 //! The cell's Markdown.
 //! ```
+//!
+//! `edited` appears once Narra has changed the cell's text; older markers lack it.
 //!
 //! A file without markers reads as one cell. Markers are written only when Narra writes
 //! the file, so viewing a plain note never changes it.
@@ -19,6 +21,9 @@ pub struct Cell {
     pub id: String,
     /// ISO-8601 with an offset, such as `2026-12-09T14:05:00+08:00`.
     pub created: String,
+    /// When Narra last changed the body, in the same form as `created`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<String>,
     pub body: String,
     /// Zero-based line in the file where the body starts, for jumping to search results.
     #[serde(default)]
@@ -45,20 +50,35 @@ pub fn is_marker(line: &str) -> bool {
     marker(line).is_some()
 }
 
-fn marker(line: &str) -> Option<(Option<String>, Option<String>)> {
+/// What a marker line says about its cell.
+#[derive(Default)]
+struct Head {
+    id: Option<String>,
+    created: Option<String>,
+    edited: Option<String>,
+}
+
+fn marker(line: &str) -> Option<Head> {
     let inner = line
         .trim_end()
         .strip_prefix(MARK)?
         .strip_suffix(END)?;
-    let (mut id, mut created) = (None, None);
+    let mut head = Head::default();
     for part in inner.split_whitespace() {
         if let Some(v) = part.strip_prefix("id=") {
-            id = Some(v.to_owned());
+            head.id = Some(v.to_owned());
         } else if let Some(v) = part.strip_prefix("created=") {
-            created = Some(v.to_owned());
+            head.created = Some(v.to_owned());
+        } else if let Some(v) = part.strip_prefix("edited=") {
+            head.edited = Some(v.to_owned());
         }
     }
-    Some((id, created))
+    Some(head)
+}
+
+/// A timestamp as a marker can hold it: no spaces and nothing that ends the comment.
+fn clean_time(t: &str) -> String {
+    t.chars().filter(|c| !c.is_whitespace() && *c != '>').collect()
 }
 
 /// Tracks fenced code blocks line by line, as CommonMark does: up to three spaces, then
@@ -121,13 +141,13 @@ pub fn parse(text: &str, fallback: &str) -> Vec<Cell> {
     let text = text.replace("\r\n", "\n");
     let mut cells: Vec<Cell> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut push = |head: Option<(Option<String>, Option<String>)>, segment: &str, line: u32| {
+    let mut push = |head: Option<Head>, segment: &str, line: u32| {
         let lead = segment.len() - segment.trim_start_matches('\n').len();
         let body = segment[lead..].trim_end();
         if body.trim().is_empty() {
             return;
         }
-        let (id, created) = head.unwrap_or((None, None));
+        let Head { id, created, edited } = head.unwrap_or_default();
         let mut id = id.map(|i| clean_id(&i)).filter(|i| !i.is_empty());
         if id.as_ref().is_none_or(|i| seen.contains(i)) {
             let mut n = 0;
@@ -144,6 +164,7 @@ pub fn parse(text: &str, fallback: &str) -> Vec<Cell> {
         cells.push(Cell {
             id,
             created: created.unwrap_or_else(|| fallback.to_owned()),
+            edited,
             body: body.to_owned(),
             line: line + lead as u32,
         });
@@ -188,12 +209,15 @@ pub fn serialize(cells: &[Cell], style: Style) -> String {
         let id = Some(clean_id(&cell.id))
             .filter(|i| !i.is_empty())
             .unwrap_or_else(|| hash_id(body));
-        let created: String = cell
-            .created
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '>')
-            .collect();
-        out.push_str(&format!("{MARK}id={id} created={created} {END}\n"));
+        let created = clean_time(&cell.created);
+        let edited = cell
+            .edited
+            .as_deref()
+            .map(clean_time)
+            .filter(|e| !e.is_empty())
+            .map(|e| format!(" edited={e}"))
+            .unwrap_or_default();
+        out.push_str(&format!("{MARK}id={id} created={created}{edited} {END}\n"));
         let mut fence = Fence::default();
         for line in body.split('\n') {
             // A line that reads as a marker would split the cell when read back.
@@ -251,6 +275,7 @@ mod tests {
         Cell {
             id: id.into(),
             created: created.into(),
+            edited: None,
             body: body.into(),
             line: 0,
         }
@@ -353,6 +378,32 @@ mod tests {
         assert!(!cells[2].id.is_empty());
         let written = serialize(&[cell("a b-->", "2026 x", "body")], Style::default());
         assert_eq!(written, "<!-- narra:cell id=ab-- created=2026x -->\nbody\n");
+    }
+
+    #[test]
+    fn edited_times_round_trip_and_old_markers_still_read() {
+        let text = "<!-- narra:cell id=a created=2026-12-08T09:00:00+08:00 -->\nold\n\n<!-- narra:cell id=b created=2026-12-08T09:00:00+08:00 edited=2026-12-09T10:30:00+08:00 -->\nchanged\n";
+        let cells = parse(text, NOW);
+        assert_eq!(cells[0].edited, None);
+        assert_eq!(cells[1].edited.as_deref(), Some("2026-12-09T10:30:00+08:00"));
+        // Untouched cells come back byte for byte, with or without the field.
+        assert_eq!(serialize(&cells, style(text)), text);
+        // The order of fields in a marker doesn't matter when reading.
+        let swapped = parse("<!-- narra:cell edited=e1 id=z created=c1 -->\nx\n", NOW);
+        assert_eq!((swapped[0].id.as_str(), swapped[0].edited.as_deref()), ("z", Some("e1")));
+        // Editing sets the field, cleaned like `created`.
+        let mut edited = cells.clone();
+        edited[0].body = "new".into();
+        edited[0].edited = Some("2026-12-10T08:00:00 +08:00>".into());
+        let written = serialize(&edited, Style::default());
+        assert!(written.starts_with(
+            "<!-- narra:cell id=a created=2026-12-08T09:00:00+08:00 edited=2026-12-10T08:00:00+08:00 -->\nnew\n"
+        ));
+        assert_eq!(parse(&written, NOW)[0].edited.as_deref(), Some("2026-12-10T08:00:00+08:00"));
+        // The webview may leave the field out.
+        let from_json: Cell = serde_json::from_str(r#"{"id":"a","created":"c","body":"b"}"#).unwrap();
+        assert_eq!(from_json.edited, None);
+        assert!(!serde_json::to_string(&from_json).unwrap().contains("edited"));
     }
 
     #[test]

@@ -741,11 +741,12 @@ impl Workspace {
         })
     }
 
-    pub fn trash(&self, rel: &str) -> Result<PathBuf> {
-        let path = self.abs(rel)?;
-        trash::delete(&path).map_err(|e| e.to_string())?;
+    /// Moves a note, board or folder into the workspace's own trash (see trash.rs).
+    pub fn trash(&self, rel: &str) -> Result<crate::trash::Item> {
+        self.abs(rel)?;
+        let item = crate::trash::Trash::new(&self.root).put(rel)?;
         self.rescan();
-        Ok(path)
+        Ok(item)
     }
 }
 
@@ -1059,6 +1060,23 @@ mod tests {
         ws.trash_free("physics/Videos.later");
         assert!(ws.rescan());
         assert!(ws.tree().boards.is_empty());
+    }
+
+    #[test]
+    fn trashed_items_leave_the_tree_search_and_links() {
+        let (_d, ws) = fixture();
+        let item = ws.trash("physics/lecture-04.md").unwrap();
+        assert_eq!(item.origin, "physics/lecture-04.md");
+        assert!(ws.root.join(".narra/trash").join(&item.id).join("lecture-04.md").is_file());
+        // The trash is hidden: not listed, found, searched or linked to.
+        assert!(!ws.tree().notes.iter().any(|n| n.contains("lecture-04")));
+        assert!(!ws.tree().dirs.iter().any(|d| d.contains("narra")));
+        assert!(ws.find("lecture-04").is_empty());
+        assert!(ws.search("stationary").is_empty());
+        assert!(ws.backlinks("physics/lecture-04.md").iter().all(|b| !b.path.contains(".narra")));
+        ws.trash("journal").unwrap();
+        assert!(!ws.tree().dirs.iter().any(|d| d.starts_with("journal")));
+        assert!(ws.trash("../outside").is_err());
     }
 
     impl Workspace {

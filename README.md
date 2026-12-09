@@ -40,7 +40,7 @@ Opening a note that lives inside an open workspace shows it in that workspace's 
 | Click, Ctrl+Enter | Open a `[[wiki link]]` |
 | Ctrl+M | Math symbol dictionary |
 
-In the sidebar, arrow keys move and expand, Enter opens, F2 renames and Delete moves to the Recycle Bin or Trash. Drag notes and folders to move them, and right-click for more. Notes save as you type, and each note keeps its cursor, scroll position and undo history while you move between them.
+In the sidebar, arrow keys move and expand, Enter opens, F2 renames and Delete moves to the workspace Trash. Drag notes and folders to move them, and right-click for more. Notes save as you type, and each note keeps its cursor, scroll position and undo history while you move between them.
 
 Paste images straight into notes, and put a URL on its own line to get a preview card (fetched once, cached, offline afterwards). The title bar shows Narra's memory and CPU use.
 
