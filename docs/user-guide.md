@@ -152,7 +152,7 @@ Dragging a note from the sidebar into the text inserts a `[[link]]` to it.
 
 ## Memory and CPU
 
-The title bar shows Narra's memory and CPU use, measured as Task Manager measures it (private working set), refreshed every two seconds while the window is visible. Hover to see the web view's helper processes, which draw the editor and are reported separately. Turn the readout off with **Show memory and CPU use** in Preferences, or View: Toggle Memory and CPU Monitor in Ctrl+P.
+The title bar shows Narra's memory and CPU use, measured as Task Manager measures it (private working set), refreshed every two seconds while the window is visible. Hover to see the web view's helper processes, which draw the editor and are reported separately. Turn the readout off with **Show memory and CPU use** in Preferences, or View: Toggle Memory and CPU Use in Ctrl+P.
 
 ## Search and outline
 

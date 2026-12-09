@@ -198,7 +198,7 @@ export function settings(
     }
     r.append(wrap);
   }
-  function font(k: "body" | "mono", label: string, hint: string) {
+  function font(k: "body" | "mono", label: string, hint?: string) {
     const { r, name } = row(label, hint);
     const input = el("input", "text");
     input.type = "text";
@@ -261,8 +261,8 @@ export function settings(
     pick.append(input, label);
     custom.append(pick);
   }
-  font("body", "Writing font", "Used for prose and headings");
-  font("mono", "Code font", "Used for code, LaTeX source and raw Markdown");
+  font("body", "Writing font");
+  font("mono", "Code font", "Code, LaTeX and raw Markdown");
   const fonts = el("datalist");
   fonts.id = "fonts";
   body.append(fonts);
@@ -276,23 +276,23 @@ export function settings(
   }
   range("size", "Text size", [12, 32, 1], "px");
   range("height", "Line spacing", [1, 2.2, 0.05]);
-  range("width", "Column width", [540, 1100, 10], "px", "The widest the text column gets");
-  range("scale", "Math size", [0.85, 1.35, 0.05], "×", "Relative to the text around it");
+  range("width", "Column width", [540, 1100, 10], "px");
+  range("scale", "Math size", [0.85, 1.35, 0.05], "×");
 
   section("Editor");
   choice("caret", "Caret", ["Bar", "Block", "Underline"]);
   choice("blink", "Caret blink", ["Smooth", "Standard", "Solid"]);
-  toggle("typewriter", "Typewriter scroll", "Keeps the line you are writing in the middle of the window");
-  toggle("fade", "Hide title bar while typing", "It comes back when the mouse moves to the top");
-  toggle("raw", "Show raw Markdown", "Turns off live preview and shows the plain source");
-  toggle("expand", "Expand math keywords", "Inside math, alpha then Space becomes \\alpha");
-  range("delay", "Autosave after", [100, 2000, 50], "ms", "How long to wait once you stop typing");
+  toggle("typewriter", "Typewriter scroll", "Keeps the current line centered");
+  toggle("fade", "Hide title bar while typing", "Move the mouse to the top to show it");
+  toggle("raw", "Show raw Markdown");
+  toggle("expand", "Expand math keywords", "In math, alpha then Space becomes \\alpha");
+  range("delay", "Autosave after", [100, 2000, 50], "ms", "Once you stop typing");
 
   section("Links");
-  toggle("previews", "Link previews", "Shows a card for a link on its own line and loads web images");
+  toggle("previews", "Link previews", "Loads cards for links on their own line, and web images");
 
   section("System");
-  toggle("monitor", "Memory and CPU use", "Shows what Narra uses in the title bar");
+  toggle("monitor", "Memory and CPU use", "Shown in the title bar");
 
   mark(sections[0][1]);
   // Highlight the section in view; reads layout only on scroll, once per frame.
