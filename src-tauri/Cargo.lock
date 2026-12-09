@@ -2565,7 +2565,7 @@ dependencies = [
 
 [[package]]
 name = "narra"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "dirs 6.0.0",
