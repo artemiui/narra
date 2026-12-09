@@ -99,8 +99,11 @@ pub fn first_line(body: &str) -> String {
     let line = body
         .lines()
         .map(|l| {
-            l.trim()
-                .trim_start_matches(|c: char| "#>-*+ \t".contains(c))
+            let l = l.trim().trim_start_matches(|c: char| "#>-*+ \t".contains(c));
+            ["[ ]", "[x]", "[X]"]
+                .iter()
+                .find_map(|b| l.strip_prefix(b))
+                .unwrap_or(l)
                 .trim()
         })
         .find(|l| !l.is_empty() && !l.starts_with("```") && !l.starts_with("~~~") && *l != "$$")
@@ -598,7 +601,8 @@ mod tests {
     fn first_lines_skip_markup() {
         assert_eq!(first_line("\n\n## Plan  \nmore"), "Plan");
         assert_eq!(first_line("```\ncode\n```"), "code");
-        assert_eq!(first_line("- [ ] task"), "[ ] task");
+        assert_eq!(first_line("- [ ] task"), "task");
+        assert_eq!(first_line("1. [x] done"), "1. [x] done");
         assert_eq!(first_line(&"x".repeat(90)).chars().count(), 81);
     }
 }

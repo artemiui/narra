@@ -13,8 +13,8 @@ export type LaterHost = {
   /** Copies a saved image beside the last open note and inserts it there. */
   insertImage(file: string): void;
   fail(e: unknown): void;
-  /** A short notice; with `undo`, it carries an Undo button for a while. */
-  notify(text: string, undo?: () => void): void;
+  /** A short notice; with `undo`, it carries a button (Undo, or `label`) for a while. */
+  notify(text: string, undo?: () => void, label?: string): void;
   /** Shows the board view in place of the editor (the board's path), or restores the editor (null). */
   board(rel: string | null): void;
   /** Every board in the workspace, for moving items between them. */

@@ -73,13 +73,13 @@ function message(heading: string, detail: string) {
 }
 const fail = (e: unknown) => toast(String(e), true);
 let toastTimer = 0;
-/** A short notice at the bottom; with `undo`, it carries an Undo button for a while. */
-function toast(text: string, error = false, undo?: () => void) {
+/** A short notice at the bottom; with `undo`, it carries a button (Undo, or `label`) for a while. */
+function toast(text: string, error = false, undo?: () => void, label = "Undo") {
   toastEl.textContent = text;
   if (undo) {
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = "Undo";
+    b.textContent = label;
     b.onclick = () => {
       toastEl.classList.remove("shown", "action");
       undo();
@@ -120,9 +120,10 @@ function confirm(heading: string, detail: string, action: string) {
     ok.focus();
   });
 }
-let boardShown = false;
+let boardShown = false,
+  trashShown = false;
 function label() {
-  if (boardShown) return;
+  if (boardShown || trashShown) return;
   const dirty = revision !== saved ? "•  " : "";
   title.replaceChildren(dirty);
   let name: string;
@@ -382,6 +383,20 @@ function showBoard(board: string | null) {
   }
   title.append(name);
   document.title = [name, session.name, "Narra"].filter(Boolean).join(" — ");
+}
+/** Swaps the editor for the Trash (true) and back (false). */
+function showTrash(open: boolean) {
+  trashShown = open;
+  document.body.classList.toggle("trashing", open);
+  if (!open) return label();
+  title.replaceChildren("Trash");
+  document.title = ["Trash", session.name, "Narra"].filter(Boolean).join(" — ");
+}
+/** Opens a note and shows one of its cells, once it has arrived from disk. */
+async function openCell(note: string, id: string) {
+  await openNote(note);
+  for (let i = 0; i < 20 && inStream() && !stream!.has(id); i++) await new Promise((r) => setTimeout(r, 100));
+  if (inStream()) stream!.reveal(id);
 }
 /** Shows the welcome screen, the "no note open" screen, or the editor (null). */
 function screen(kind: "welcome" | "empty" | null, focus = true) {
@@ -1050,6 +1065,7 @@ function workspaceActions() {
     "Go: Back": () => travel("back"),
     "Go: Forward": () => travel("ahead"),
     "Go: Search All Notes": search,
+    "Go: Trash": () => sidebar!.openTrash(),
   });
 }
 for (const [name, template] of Object.entries(structures))
@@ -1148,6 +1164,17 @@ function mountWorkspace() {
     render: { media: mediaHost, links: linkHost },
     save: saveCells,
     delay: () => p.delay,
+    trash: async (cell, prev, next) => {
+      if (!rel) return null;
+      const item = await api.trashCell(rel, cell, prev, next);
+      sidebar?.trashChanged();
+      return item.id;
+    },
+    untrash: (id) =>
+      api
+        .trashDelete(id)
+        .then(() => sidebar?.trashChanged())
+        .catch(fail),
     toast: (text, undo) => toast(text, false, undo),
     fail,
   });
@@ -1161,7 +1188,9 @@ function mountWorkspace() {
     fail,
     focusEditor,
     toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
-    notify: (text, undo) => toast(text, false, undo),
+    notify: (text, undo, label) => toast(text, false, undo, label),
+    trash: showTrash,
+    openCell,
     previews: () => p.previews,
     insert: insertLine,
     insertImage,
