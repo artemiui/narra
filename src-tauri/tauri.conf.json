@@ -1,6 +1,6 @@
 {
   "productName": "Narra",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "identifier": "org.narra.editor",
   "build": {
     "beforeDevCommand": "npm run dev",
