@@ -15,14 +15,23 @@ Hidden files and folders (names starting with a dot), `node_modules` and anythin
 
 ### Notes as cells
 
-In a workspace, a note reads like a chat channel: a stream of short notes, called cells, oldest at the top and newest just above the box at the bottom. Each cell shows its time, and quiet dividers mark the days (Today, Yesterday, Dec 3). Cells have no titles. Write headings in them if you like; Ctrl+Shift+O lists the headings of every cell.
+In a workspace, a note reads like a notebook: a column of short notes, called cells, each in its own panel and numbered [1], [2]… in the margin, in the order they sit in the file. Cells have no titles. Write headings in them if you like; Ctrl+Shift+O lists the headings of every cell.
 
-- **Write** in the box at the bottom and press Enter to post a cell. Shift+Enter starts a new line, and inside a fenced code block Enter does too.
-- **Edit** a cell by clicking it, or press Up in the empty box to edit the last one. Escape or clicking elsewhere saves. Emptying a cell deletes it, with Undo in the notice that follows.
-- **Reorder** by dragging a cell's grip (left of its time), or focus a cell and press Alt+Up or Alt+Down.
-- **Hover** a cell for Copy, Edit and Delete. A focused cell also takes Enter (edit), Delete and Ctrl+C.
+- **Write** in the box at the bottom and press Enter to add a cell at the end. Shift+Enter starts a new line, and inside a fenced code block Enter does too.
+- **Add between cells** by pointing at the gap between two cells and clicking Add cell, or focus a cell and press A (above) or B (below). A new cell left empty disappears.
+- **Edit** a cell by clicking it, or press Up in the empty box to edit the last one. Escape or clicking elsewhere saves. Emptying a cell moves it to the Trash, with Undo in the notice that follows.
+- **Reorder** by dragging the grip that appears beside a cell's number, with the arrows in its toolbar, or by focusing it and pressing Alt+Up or Alt+Down.
+- **Hover** a cell for its toolbar: Info, Copy, Move up, Move down and Move to Trash. A focused cell also takes Enter (edit), I (info), Delete and Ctrl+C.
+- **Info** shows when the cell was created and last edited, its words, characters, lines, reading time, links and wiki links, its position and its id (click the id to copy it). Escape or a click elsewhere closes it.
 
-The note stays a plain Markdown file. Each cell starts with a comment line that Markdown renderers hide, such as `<!-- narra:cell id=k3j9x2pq created=2026-12-09T14:05:00+08:00 -->`. A note written elsewhere, without these lines, opens as one cell dated by the file's modification time, and Narra leaves the file untouched until you change a cell. A file opened on its own, outside a workspace, keeps the plain single-document editor.
+The note stays a plain Markdown file. Each cell starts with a comment line that Markdown renderers hide, such as `<!-- narra:cell id=k3j9x2pq created=2026-12-09T14:05:00+08:00 edited=2026-12-09T15:20:00+08:00 -->`; `edited` appears once you change the cell in Narra. A note written elsewhere, without these lines, opens as one cell dated by the file's modification time, and Narra leaves the file untouched until you change a cell. A file opened on its own, outside a workspace, keeps the plain single-document editor.
+
+### Trash
+
+Deleting a note, board, folder or cell in Narra moves it to the workspace's Trash, kept in a hidden `.narra/trash` folder inside the workspace rather than the system Recycle Bin. The Trash row at the bottom of the sidebar shows how many items it holds and opens it (also Go: Trash in Ctrl+P).
+
+- **Restore** puts an item back where it was. A note whose name is taken comes back as "name (restored)", and a cell goes back between the cells it sat between, or at the end of its note.
+- **Delete forever** removes one item from the computer, and **Empty trash** removes everything. Both ask first, because they can't be undone: the files are deleted outright, not sent to the Recycle Bin.
 
 ### Moving between notes
 
@@ -37,8 +46,8 @@ Notes swap in place inside the workspace window, opening at their newest cell, a
 - **Ctrl+N** creates a note in the open note's folder and asks for its name in the sidebar. Press Enter, or Enter on an empty name for "Untitled".
 - **F2** renames the open note, or the focused sidebar item. A new name with slashes moves the item into those folders.
 - **Drag** a note or folder onto a folder, or onto empty space for the top level, to move it. Hovering over a closed folder while dragging opens it.
-- **Delete** in the sidebar moves the item to the Recycle Bin (Trash on Linux) after asking.
-- **Right-click** an item for New note, New folder, Rename, Show in File Explorer and Move to Recycle Bin.
+- **Delete** in the sidebar moves the item to the Trash, with Undo in the notice that follows.
+- **Right-click** an item for New note, New folder, Rename, Show in File Explorer and Move to Trash.
 
 With the sidebar focused (Ctrl+Shift+E or a click), Up and Down move, Right expands a folder or enters it, Left collapses it or goes to its parent, Enter opens, and Escape returns to the editor.
 
@@ -94,9 +103,11 @@ Files are written using a temporary file in the destination directory followed b
 | F2 | Rename the open note |
 | Ctrl+Shift+F | Search the text of every note |
 | Ctrl+Shift+O | Jump to a heading in the open note |
-| Enter / Shift+Enter | Post a cell / new line in the composer |
+| Enter / Shift+Enter | Add a cell / new line in the composer |
 | Up (empty composer) | Edit the last cell |
 | Alt+↑ / Alt+↓ | Move the focused cell |
+| A / B | Add a cell above / below the focused cell |
+| I | Show the focused cell's info |
 | Click / Ctrl+Enter | Open the wiki link under the pointer or cursor |
 | Ctrl+M | Open symbol dictionary |
 | Ctrl+, | Open Preferences |
