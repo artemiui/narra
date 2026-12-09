@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { save as choosePath, open as chooseFolder } from "@tauri-apps/plugin-dialog";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import "./fonts.css";
 import "./style.css";
 import { engine, preview, inMath, insertTemplate, equationsIn } from "./editor";
 import { structures } from "./commands/structures";

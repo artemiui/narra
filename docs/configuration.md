@@ -9,7 +9,7 @@ Desktop configuration lives at `~/.narra/config.json`, normally `C:\Users\<user>
 | JSON key | Default | Accepted values or range |
 | --- | --- | --- |
 | theme | Warm Paper | Warm Paper, Pure Light, True Dark, Nordic Slate, Custom |
-| body | Georgia | Font family string |
+| body | Inter | Font family string |
 | mono | Consolas | Font family string |
 | size | 19 | 12–32 px |
 | height | 1.35 | 1.0–2.2 (Preferences: Line spacing) |
@@ -48,7 +48,7 @@ Choose Custom to use `bg`, `ink` and `accent`. In the current implementation the
 ```json
 {
   "theme": "Warm Paper",
-  "body": "Georgia",
+  "body": "Inter",
   "mono": "Consolas",
   "size": 19,
   "height": 1.35,

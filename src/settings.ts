@@ -7,7 +7,7 @@ export const themes: Record<string, string[]> = {
 };
 export const defaults = {
   theme: "True Dark",
-  body: "Georgia",
+  body: "Inter",
   mono: "Consolas",
   size: 19,
   height: 1.35,
@@ -54,7 +54,7 @@ export function appearance(p: Pref) {
     paper: colors[0],
     ink: colors[1],
     muted: colors[2],
-    body: JSON.stringify(p.body) + ", serif",
+    body: JSON.stringify(p.body) + ", Inter, system-ui, sans-serif",
     mono: JSON.stringify(p.mono) + ", monospace",
     size: p.size + "px",
     leading: String(p.height),

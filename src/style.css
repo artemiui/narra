@@ -5,7 +5,7 @@
   --muted: #7c7c84;
   --accent: #5b8def;
   --edge: color-mix(in srgb, var(--ink) 10%, transparent);
-  font-family: "Segoe UI", system-ui, sans-serif;
+  font-family: var(--ui);
   background: var(--paper);
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
@@ -349,7 +349,7 @@ kbd {
   padding: 6px 10px;
   border: 1px dashed var(--edge);
   border-radius: 6px;
-  font: 13px "Segoe UI", system-ui, sans-serif;
+  font: 13px var(--ui);
   color: var(--muted);
 }
 /* Link preview cards for a URL on its own line */
@@ -362,7 +362,7 @@ kbd {
   border: 1px solid var(--edge);
   border-radius: 8px;
   background: color-mix(in srgb, var(--ink) 2.5%, var(--paper));
-  font: 13.5px/1.4 "Segoe UI", system-ui, sans-serif;
+  font: 13.5px/1.4 var(--ui);
   white-space: normal;
   vertical-align: top;
   cursor: pointer;
@@ -471,7 +471,7 @@ kbd {
   margin-top: 3.5em;
   padding-top: 1.1em;
   border-top: 1px solid var(--edge);
-  font: 13.5px/1.45 "Segoe UI", system-ui, sans-serif;
+  font: 13.5px/1.45 var(--ui);
   white-space: normal;
 }
 .backlinks h2 {
@@ -527,7 +527,7 @@ kbd {
   background: var(--paper);
   color: var(--ink);
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.2);
-  font: 13.5px/1.3 "Segoe UI", system-ui, sans-serif;
+  font: 13.5px/1.3 var(--ui);
 }
 .cm-tooltip.cm-tooltip-autocomplete > ul {
   max-height: 17em;
@@ -553,7 +553,7 @@ kbd {
 }
 /* Dialogs: messages, confirmations, preferences and the palette share one <dialog>. */
 :root {
-  --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --ui: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --ui-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   --raised: color-mix(in srgb, var(--ink) 3%, var(--paper));
   --hover: color-mix(in srgb, var(--ink) 6%, transparent);
@@ -1333,7 +1333,7 @@ dialog:has(.palette) {
   align-items: center;
   gap: 16px;
   margin-bottom: 20px;
-  font: 600 21px/1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font: 600 21px/1 var(--ui);
   letter-spacing: 0.42em;
 }
 .brand svg {
