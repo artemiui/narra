@@ -296,8 +296,8 @@ body:not(.boarding) #board,
   background: rgb(0 0 0 / 0.82);
 }
 .lightbox img {
-  max-width: 100%;
-  max-height: 100%;
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vh - 64px);
   object-fit: contain;
   border-radius: 6px;
 }
