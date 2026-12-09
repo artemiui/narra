@@ -1,13 +1,24 @@
-/* ── Composer: a raised panel under the cells, quiet until it has focus ── */
+/* ── Composer: a glass panel floating over the cells, quiet until it has focus ── */
 .composer-box {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--glass-edge);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
   cursor: text;
   transition: border-color 120ms ease-out;
+}
+/* The blur sits on a layer behind the content, so it never becomes the containing block
+   of the editor's fixed-position tooltips. */
+.composer-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--glass);
+  backdrop-filter: var(--blur);
 }
 .composer-box:focus-within {
   border-color: color-mix(in srgb, var(--ink) 22%, transparent);

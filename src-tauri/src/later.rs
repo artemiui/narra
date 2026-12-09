@@ -415,7 +415,7 @@ fn content_name(bytes: &[u8]) -> String {
 /// Stores `bytes` under its content name, reusing an identical file. A different image
 /// that happens to share the name gets a numbered one. Returns the file name and whether
 /// this call created it.
-fn store(dir: &Path, bytes: &[u8], ext: &str) -> Result<(String, bool)> {
+pub fn store(dir: &Path, bytes: &[u8], ext: &str) -> Result<(String, bool)> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = content_name(bytes);
     for n in 1.. {

@@ -26,6 +26,8 @@ In a workspace, a note reads like a notebook: a column of short notes, called ce
 
 The note stays a plain Markdown file. Each cell starts with a comment line that Markdown renderers hide, such as `<!-- narra:cell id=k3j9x2pq created=2026-12-09T14:05:00+08:00 edited=2026-12-09T15:20:00+08:00 -->`; `edited` appears once you change the cell in Narra. A note written elsewhere, without these lines, opens as one cell dated by the file's modification time, and Narra leaves the file untouched until you change a cell. A file opened on its own, outside a workspace, keeps the plain single-document editor.
 
+To put an image behind the window, open Preferences and set **Background** to Image. The sidebar and the box at the bottom turn to frosted glass over it, and **Dim background** keeps busy pictures from fighting the text. See [Configuration](configuration.md#background).
+
 ### Trash
 
 Deleting a note, board, folder or cell in Narra moves it to the workspace's Trash, kept in a hidden `.narra/trash` folder inside the workspace rather than the system Recycle Bin. The Trash row at the bottom of the sidebar shows how many items it holds and opens it (also Go: Trash in Ctrl+P).

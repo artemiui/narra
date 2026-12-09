@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import { open as chooseFile } from "@tauri-apps/plugin-dialog";
 export const themes: Record<string, string[]> = {
   "Warm Paper": ["#FAF8F5", "#24211D", "#9E9589"],
   "Pure Light": ["#FFFFFF", "#18181B", "#A1A1AA"],
@@ -26,14 +27,17 @@ export const defaults = {
   previews: true,
   monitor: true,
   updates: true,
+  /** A stored image in ~/.narra/backgrounds behind the window, or "" for the theme's page. */
+  background: "",
+  dim: 30,
 };
 export type Pref = typeof defaults;
 export function readPreferences(input:unknown):Pref {
   const result={...defaults};
   if(!input||typeof input!=="object")return result;
   const values=input as Record<string,unknown>;
-  for(const k of ["size","height","width","scale","delay"] as const){
-    const bounds={size:[12,32],height:[1,2.2],width:[540,1100],scale:[.85,1.35],delay:[100,2000]};
+  for(const k of ["size","height","width","scale","delay","dim"] as const){
+    const bounds={size:[12,32],height:[1,2.2],width:[540,1100],scale:[.85,1.35],delay:[100,2000],dim:[0,80]};
     const value=values[k];
     if(typeof value==="number"&&Number.isFinite(value))result[k]=Math.max(bounds[k][0],Math.min(bounds[k][1],value));
   }
@@ -41,6 +45,7 @@ export function readPreferences(input:unknown):Pref {
     const v=values[k];if(typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v))result[k]=v;
   }
   for(const k of ["body","mono"] as const){const v=values[k];if(typeof v==="string")result[k]=v}
+  if(typeof values.background==="string"&&/^(|[0-9a-f]+(-\d+)?\.(png|jpg|gif|webp))$/.test(values.background))result.background=values.background;
   for(const k of ["raw","fade","expand","typewriter","previews","monitor","updates"] as const){const v=values[k];if(typeof v==="boolean")result[k]=v}
   for(const [k,allowed] of Object.entries({theme:[...Object.keys(themes),"Custom"],caret:["Bar","Block","Underline"],blink:["Smooth","Standard","Solid"]}) as [("theme"|"caret"|"blink"),string[]][]){
     const v=values[k];if(typeof v==="string"&&allowed.includes(v))result[k]=v;
@@ -62,13 +67,45 @@ export function appearance(p: Pref) {
     math: p.scale + "em",
   }))
     root.style.setProperty("--" + key, val);
-  root.style.colorScheme = parseInt(colors[0].slice(1, 3), 16) > 128 ? "light" : "dark";
+  const light = parseInt(colors[0].slice(1, 3), 16) > 128;
+  root.style.colorScheme = light ? "light" : "dark";
   // Lets the dark logo artwork invert on light themes.
   root.dataset.scheme = root.style.colorScheme;
+  // The page's gradient leans away from the ink: darker in dark themes, lighter in light ones.
+  root.style.setProperty("--shade", light ? "#fff" : "#000");
+  root.style.setProperty("--dim", p.dim + "%");
+  backdrop(p.background);
   root.dataset.caret = p.caret;
   root.dataset.blink = p.blink;
   root.classList.toggle("typewriter", p.typewriter);
   if (!p.fade) document.body.classList.remove("writing");
+}
+
+/** The backgrounds folder, asked for once. */
+let backgroundsDir: Promise<string> | null = null;
+let shownBackground = "";
+/** Puts the stored image behind the window, or takes it away. */
+function backdrop(name: string) {
+  const root = document.documentElement;
+  if (!isTauri()) name = "";
+  if (name === shownBackground) return;
+  shownBackground = name;
+  if (!name) {
+    root.classList.remove("pictured");
+    root.style.removeProperty("--picture");
+    return;
+  }
+  (backgroundsDir ??= invoke<string>("backgrounds"))
+    .then((dir) => {
+      if (shownBackground !== name) return;
+      const src = convertFileSrc(dir + (dir.includes("\\") ? "\\" : "/") + name);
+      root.style.setProperty("--picture", `url(${JSON.stringify(src)})`);
+      root.classList.add("pictured");
+    })
+    .catch((e) => {
+      backgroundsDir = null;
+      console.error(e);
+    });
 }
 
 /** System font names, fetched once per session. */
@@ -177,7 +214,7 @@ export function settings(
     }
     r.append(seg);
   }
-  function range(k: "size" | "height" | "width" | "scale" | "delay", label: string, [min, max, step]: number[], unit = "", hint?: string) {
+  function range(k: "size" | "height" | "width" | "scale" | "delay" | "dim", label: string, [min, max, step]: number[], unit = "", hint?: string) {
     const { r, name } = row(label, hint);
     const wrap = el("div", "range");
     const slider = el("input");
@@ -200,6 +237,7 @@ export function settings(
       };
     }
     r.append(wrap);
+    return r;
   }
   function font(k: "body" | "mono", label: string, hint?: string) {
     const { r, name } = row(label, hint);
@@ -264,6 +302,7 @@ export function settings(
     pick.append(input, label);
     custom.append(pick);
   }
+  if (isTauri()) background();
   font("body", "Writing font");
   font("mono", "Code font", "Code, LaTeX and raw Markdown");
   const fonts = el("datalist");
@@ -281,6 +320,55 @@ export function settings(
   range("height", "Line spacing", [1, 2.2, 0.05]);
   range("width", "Column width", [540, 1100, 10], "px");
   range("scale", "Math size", [0.85, 1.35, 0.05], "×");
+
+  /** The window's background: the theme's page, or an image behind glass panels. */
+  function background() {
+    const { r, name } = row("Background", "An image behind the notes, blurred under the sidebar and composer");
+    const seg = el("div", "seg");
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", "Background");
+    name.onclick = () => seg.querySelector<HTMLInputElement>(":checked")?.focus();
+    const radios: Record<string, HTMLInputElement> = {};
+    for (const o of ["Theme", "Image"]) {
+      const opt = el("label");
+      const radio = (radios[o] = el("input"));
+      radio.type = "radio";
+      radio.name = "pref-background";
+      radio.value = o;
+      opt.append(radio, o);
+      seg.append(opt);
+    }
+    const change = el("button", "quiet", "Choose…");
+    change.type = "button";
+    const controls = el("div", "set-pair");
+    controls.append(change, seg);
+    r.append(controls);
+    const dim = range("dim", "Dim background", [0, 80, 5], "%", "Keeps text legible over busy images");
+    const show = () => {
+      radios.Theme.checked = !p.background;
+      radios.Image.checked = !!p.background;
+      change.hidden = dim.hidden = !p.background;
+    };
+    async function pick() {
+      try {
+        const file = await chooseFile({
+          title: "Choose a background image",
+          filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
+        });
+        if (typeof file === "string") apply({ background: await invoke<string>("set_background", { path: file }) });
+      } catch (e) {
+        console.error(e);
+      }
+      show();
+    }
+    radios.Theme.onchange = () => {
+      apply({ background: "" });
+      show();
+    };
+    radios.Image.onchange = pick;
+    change.onclick = pick;
+    show();
+  }
 
   section("Editor");
   choice("caret", "Caret", ["Bar", "Block", "Underline"]);

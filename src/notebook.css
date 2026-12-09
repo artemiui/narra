@@ -6,16 +6,18 @@
   --gutter: 52px;
   --cell-line: calc(var(--cell-size) * var(--leading));
   /* A cell is part of the page: the paper, a hair lighter at its top (darker in light
-     themes), fading toward the paper. No outline, no lift. */
-  --cell-top: color-mix(in srgb, var(--ink) 3%, var(--paper));
-  --cell-end: color-mix(in srgb, var(--ink) 1%, var(--paper));
+     themes), fading down. The page's gradient runs the other way and stays below the
+     cell's lowest tone, so the two never blend. No outline, no lift. */
+  --cell-top: color-mix(in srgb, var(--ink) 4.5%, var(--paper));
+  --cell-end: color-mix(in srgb, var(--ink) 2.5%, var(--paper));
   --cell-tint: color-mix(in srgb, var(--ink) 2.5%, transparent);
   --tools: color-mix(in srgb, var(--ink) 7%, var(--paper));
   position: relative;
 }
 .stream {
   justify-content: flex-start;
-  padding: 28px 0 16px;
+  /* The last cell rests above the composer's fade. */
+  padding: 28px 0 calc(var(--composer, 132px) + var(--fade));
 }
 .cell-list {
   display: flex;
@@ -51,6 +53,11 @@
 }
 .cell:is(.editing, :focus-visible) .index {
   color: color-mix(in srgb, var(--ink) 80%, var(--paper));
+}
+/* Over a background image the numbers and grip sit on the picture, not the paper. */
+.pictured .gutter :is(.index, .grip) {
+  color: color-mix(in srgb, var(--ink) 85%, var(--paper));
+  filter: drop-shadow(0 0 3px var(--paper));
 }
 .cell .grip {
   position: absolute;

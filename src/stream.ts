@@ -223,6 +223,11 @@ export class Stream {
     const keep = new ResizeObserver(() => this.stick && this.toBottom());
     keep.observe(inner);
     keep.observe(this.scroller);
+    // The cells fade out above the floating composer, however tall it grows.
+    new ResizeObserver(([e]) => {
+      const box = e.borderBoxSize[0].blockSize + parseFloat(getComputedStyle(this.composer.dom).marginBottom);
+      this.dom.style.setProperty("--composer", box + "px");
+    }).observe(this.composer.dom);
     this.wire();
   }
   private scrollTimer = 0;

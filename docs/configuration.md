@@ -27,6 +27,12 @@ Desktop configuration lives at `~/.narra/config.json`, normally `C:\Users\<user>
 | delay | 300 | 100–2000 ms |
 | previews | true | Boolean: fetch link previews and web images (Preferences: Show link previews and web images) |
 | monitor | true | Boolean: show memory and CPU use in the title bar |
+| background | "" | Empty for the theme's page, or the name of an image stored in `~/.narra/backgrounds` |
+| dim | 30 | 0–80 %: how far a background image fades toward the theme's paper color |
+
+## Background
+
+Preferences → Appearance → Background chooses what sits behind the window. **Theme** shows the theme's page, a soft gradient around its background color. **Image** asks for a PNG, JPEG, WebP or GIF and copies it into `~/.narra/backgrounds` under a name taken from its contents, so the original can be moved or deleted; **Choose…** picks another. **Dim background** fades the image toward the theme's paper color so text stays legible. The sidebar and the composer are frosted glass that blur whatever is behind them; the cells keep the theme's colors. Choosing Theme again keeps the copied file, which can be deleted from that folder by hand.
 
 Numeric values are clamped to supported ranges. Missing or invalid values fall back to defaults when loaded through the preference validator. Unknown keys are omitted when the settings object is persisted.
 
