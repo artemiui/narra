@@ -3,6 +3,7 @@ mod later;
 mod links;
 mod monitor;
 mod preview;
+mod trash;
 mod update;
 mod workspace;
 
@@ -21,6 +22,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use uuid::Uuid;
+use trash::Trash;
 use workspace::{atomic, is_note, Backlink, Found, Hit, Tree, Workspace};
 
 #[derive(Parser)]
@@ -659,11 +661,68 @@ async fn headings(
 ) -> Result<Vec<String>> {
     Ok(workspace_of(&docs, window.label())?.headings(&rel))
 }
+#[derive(Serialize)]
+struct Trashed {
+    item: trash::Item,
+    tree: Tree,
+}
+/// Moves a note, board or folder to the workspace's trash.
 #[tauri::command]
-async fn trash_entry(window: WebviewWindow, docs: State<'_, Docs>, rel: String) -> Result<Tree> {
+async fn trash_entry(window: WebviewWindow, docs: State<'_, Docs>, rel: String) -> Result<Trashed> {
     let ws = workspace_of(&docs, window.label())?;
-    ws.trash(&rel)?;
-    Ok(ws.tree())
+    let item = ws.trash(&rel)?;
+    Ok(Trashed {
+        item,
+        tree: ws.tree(),
+    })
+}
+#[tauri::command]
+async fn trash_list(window: WebviewWindow, docs: State<'_, Docs>) -> Result<Vec<trash::Item>> {
+    Ok(Trash::new(&workspace_of(&docs, window.label())?.root).list())
+}
+/// Keeps a cell deleted from the note `rel`, with the ids of the cells around it.
+#[tauri::command]
+async fn trash_cell(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    rel: String,
+    cell: cells::Cell,
+    prev: Option<String>,
+    next: Option<String>,
+) -> Result<trash::Item> {
+    let ws = workspace_of(&docs, window.label())?;
+    ws.abs(&rel)?;
+    Trash::new(&ws.root).put_cell(&rel, &cell, prev, next)
+}
+#[derive(Serialize)]
+struct Restored {
+    #[serde(flatten)]
+    restored: trash::Restored,
+    tree: Tree,
+}
+#[tauri::command]
+async fn trash_restore(window: WebviewWindow, docs: State<'_, Docs>, id: String) -> Result<Restored> {
+    let ws = workspace_of(&docs, window.label())?;
+    let restored = Trash::new(&ws.root).restore(&id)?;
+    ws.rescan();
+    Ok(Restored {
+        restored,
+        tree: ws.tree(),
+    })
+}
+/// Deletes one item for good, or with no id the whole trash. Not undoable.
+#[tauri::command]
+async fn trash_delete(
+    window: WebviewWindow,
+    docs: State<'_, Docs>,
+    id: Option<String>,
+) -> Result<Vec<trash::Item>> {
+    let trash = Trash::new(&workspace_of(&docs, window.label())?.root);
+    match id {
+        Some(id) => trash.delete(&id)?,
+        None => trash.empty()?,
+    }
+    Ok(trash.list())
 }
 #[tauri::command]
 async fn reveal_entry(
@@ -1247,6 +1306,10 @@ fn run() -> Result<()> {
                 create_folder,
                 rename_entry,
                 trash_entry,
+                trash_list,
+                trash_cell,
+                trash_restore,
+                trash_delete,
                 reveal_entry,
                 open_workspace,
                 switch_workspace,

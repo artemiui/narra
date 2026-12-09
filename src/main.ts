@@ -13,7 +13,7 @@ import { engine, preview, inMath, insertTemplate, equationsIn } from "./editor";
 import { structures } from "./commands/structures";
 import { symbols } from "./commands/symbols";
 import { appearance, settings, defaults, readPreferences, type Pref } from "./settings";
-import { api, isBoard, native, split, trashName, type Buffer, type Cell, type Session, type Space, type Tree } from "./api";
+import { api, isBoard, native, split, type Buffer, type Cell, type Session, type Space, type Tree } from "./api";
 import { choose, type Row } from "./palette";
 import { Sidebar, boardIcon, memory, noteIcon } from "./sidebar";
 import { closeMenu, elide, menuOpenFrom, showMenu, type MenuItem } from "./menu";
@@ -1043,7 +1043,7 @@ function workspaceActions() {
     "File: New Note": newNote,
     "File: New Folder": () => sidebar!.create("folder", rel ? split(rel).folder : ""),
     "File: Rename Note": () => rel && sidebar!.rename(rel),
-    [`File: Move Note to ${trashName}`]: () => rel && sidebar!.remove(rel),
+    "File: Move Note to Trash": () => rel && sidebar!.remove(rel),
     "File: Show Note in File Manager": () => api.reveal(rel),
     "View: Toggle Sidebar": () => sidebar!.toggle(),
     "View: Focus Sidebar": () => sidebar!.focus(),
@@ -1161,7 +1161,7 @@ function mountWorkspace() {
     fail,
     focusEditor,
     toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
-    notify: (text) => toast(text),
+    notify: (text, undo) => toast(text, false, undo),
     previews: () => p.previews,
     insert: insertLine,
     insertImage,

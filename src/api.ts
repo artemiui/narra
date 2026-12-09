@@ -43,6 +43,22 @@ export type Found = { path: string; line: number; text: string; ranges: [number,
  */
 export type Cell = { id: string; created: string; edited?: string; body: string; line: number };
 export type SavedCells = { buffer: Buffer; written: boolean; cells: Cell[] };
+/** Something deleted in Narra, kept in `<workspace>/.narra/trash/` until restored or deleted for good. */
+export type TrashItem = {
+  id: string;
+  kind: "note" | "board" | "folder" | "cell";
+  /** The name, or a cell's first line. */
+  name: string;
+  /** Where it was; for a cell, its note. */
+  origin: string;
+  prev?: string;
+  next?: string;
+  /** Unix milliseconds. */
+  deletedAt: number;
+  size: number;
+};
+/** Where a restored item went: `rel` is the item, or the note a cell went back into. */
+export type Restored = { kind: TrashItem["kind"]; rel: string; cell: string | null; tree: Tree };
 
 export const api = {
   buffer: () => invoke<Buffer>("buffer"),
@@ -60,7 +76,16 @@ export const api = {
   createNote: (rel: string) => invoke<Changed>("create_note", { rel }),
   createFolder: (rel: string) => invoke<Tree>("create_folder", { rel }),
   rename: (from: string, to: string) => invoke<Changed>("rename_entry", { from, to }),
-  trash: (rel: string) => invoke<Tree>("trash_entry", { rel }),
+  /** Moves a note, board or folder to the workspace's Trash. */
+  trash: (rel: string) => invoke<{ item: TrashItem; tree: Tree }>("trash_entry", { rel }),
+  /** What is in the Trash, newest first. */
+  trashList: () => invoke<TrashItem[]>("trash_list"),
+  /** Keeps a cell deleted from the note `rel`; `prev` and `next` are its neighbours' ids. */
+  trashCell: (rel: string, cell: Cell, prev: string | null, next: string | null) =>
+    invoke<TrashItem>("trash_cell", { rel, cell, prev, next }),
+  trashRestore: (id: string) => invoke<Restored>("trash_restore", { id }),
+  /** Deletes an item for good, or with no id everything in the Trash. Not undoable. */
+  trashDelete: (id: string | null) => invoke<TrashItem[]>("trash_delete", { id }),
   reveal: (rel: string | null) => invoke<void>("reveal_entry", { rel }),
   /** Opens a folder (null: ~/Notes) in its own window, or focuses the one that has it. */
   openWorkspace: (path: string | null) => invoke<void>("open_workspace", { path }),
@@ -108,5 +133,3 @@ export function split(rel: string) {
     file,
   };
 }
-
-export const trashName = /Windows/i.test(navigator.userAgent) ? "Recycle Bin" : "Trash";

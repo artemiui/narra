@@ -1,7 +1,7 @@
 // The sidebar: one list of the workspace, Discord style. Folders are collapsible
 // categories, notes and Later boards are channels inside them, each with a small icon
 // saying which it is. Notes open in the editor; boards open as a card board (later.ts).
-import { api, isBoard, split, trashName, type Tree } from "./api";
+import { api, isBoard, split, type Tree } from "./api";
 import { showMenu, closeMenu, menuOpenFrom, type MenuItem } from "./menu";
 import { Later, type LaterHost } from "./later";
 
@@ -18,7 +18,6 @@ export type Host = Omit<LaterHost, "boards" | "newBoard"> & {
   fail(e: unknown): void;
   focusEditor(): void;
   toggled(open: boolean): void;
-  notify(text: string): void;
   /** Opens the workspace menu under the header's name. */
   spaces(anchor: HTMLElement): void;
 };
@@ -255,22 +254,31 @@ export class Sidebar {
     this.render();
   }
 
+  /** Moves a note, board or folder to the workspace's Trash, with Undo in the notice. */
   async remove(path: string) {
     const dir = this.tree.dirs.includes(path);
     const name = dir ? leaf(path) : split(path).name;
-    const ok = await this.host.confirm(
-      `Move “${name}” to the ${trashName}?`,
-      "You can restore it from there.",
-      `Move to ${trashName}`,
-    );
-    if (!ok) return;
     try {
       const current = this.host.current();
-      if (current && (current === path || current.startsWith(path + "/"))) await this.host.flush();
-      const tree = await api.trash(path);
+      const open = !!current && (current === path || current.startsWith(path + "/"));
+      if (open) await this.host.flush();
+      const wasBoard = this.later.current === path;
+      const { item, tree } = await api.trash(path);
       this.later.removed(path);
       this.host.removed(path);
       this.setTree(tree);
+      // TRASHCHANGED
+      this.host.notify(`Moved “${name}” to Trash`, () =>
+        api
+          .trashRestore(item.id)
+          .then(async (r) => {
+            this.setTree(r.tree);
+            // TRASHCHANGED2
+            if (wasBoard) await this.openBoard(r.rel, false);
+            else if (open && current === path) await this.host.open(r.rel);
+          })
+          .catch((e) => this.host.fail(e)),
+      );
     } catch (e) {
       this.host.fail(e);
     }
@@ -566,7 +574,7 @@ export class Sidebar {
         { label: "Rename", keys: "F2", run: () => this.rename(path) },
         { label: reveal, run: () => api.reveal(path) },
         "-",
-        { label: `Move to ${trashName}`, keys: "Del", run: () => this.remove(path) },
+        { label: "Move to Trash", keys: "Del", run: () => this.remove(path) },
       );
     else items.push("-", { label: reveal, run: () => api.reveal(null) });
     showMenu(x, y, items, (e) => this.host.fail(e));
