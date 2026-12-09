@@ -25,6 +25,7 @@ export const defaults = {
   delay: 300,
   previews: true,
   monitor: true,
+  updates: true,
 };
 export type Pref = typeof defaults;
 export function readPreferences(input:unknown):Pref {
@@ -40,7 +41,7 @@ export function readPreferences(input:unknown):Pref {
     const v=values[k];if(typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v))result[k]=v;
   }
   for(const k of ["body","mono"] as const){const v=values[k];if(typeof v==="string")result[k]=v}
-  for(const k of ["raw","fade","expand","typewriter","previews","monitor"] as const){const v=values[k];if(typeof v==="boolean")result[k]=v}
+  for(const k of ["raw","fade","expand","typewriter","previews","monitor","updates"] as const){const v=values[k];if(typeof v==="boolean")result[k]=v}
   for(const [k,allowed] of Object.entries({theme:[...Object.keys(themes),"Custom"],caret:["Bar","Block","Underline"],blink:["Smooth","Standard","Solid"]}) as [("theme"|"caret"|"blink"),string[]][]){
     const v=values[k];if(typeof v==="string"&&allowed.includes(v))result[k]=v;
   }
@@ -146,7 +147,7 @@ export function settings(
     control.id = "pref-" + ++ids;
     name.htmlFor = control.id;
   };
-  function toggle(k: "fade" | "typewriter" | "raw" | "expand" | "previews" | "monitor", label: string, hint?: string) {
+  function toggle(k: "fade" | "typewriter" | "raw" | "expand" | "previews" | "monitor" | "updates", label: string, hint?: string) {
     const { r, name } = row(label, hint);
     const box = el("input", "switch");
     box.type = "checkbox";
@@ -293,6 +294,7 @@ export function settings(
 
   section("System");
   toggle("monitor", "Memory and CPU use", "Shown in the title bar");
+  toggle("updates", "Check for updates automatically", "Once a day, in the background");
 
   mark(sections[0][1]);
   // Highlight the section in view; reads layout only on scroll, once per frame.

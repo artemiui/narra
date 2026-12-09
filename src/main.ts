@@ -21,6 +21,7 @@ import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost
 import { syntaxTree } from "@codemirror/language";
 import { media, mediaPreview, type MediaHost } from "./media";
 import markSvg from "../brand/narra-mark.svg?raw";
+import { updates, checkForUpdates } from "./updates";
 
 const dialog = document.querySelector("dialog")!,
   panel = document.querySelector<HTMLElement>("#panel")!,
@@ -785,6 +786,7 @@ Object.assign(actions, {
   "View: Toggle Raw Markdown": () => apply({ raw: !p.raw }),
   "View: Toggle Typewriter Scroll": () => apply({ typewriter: !p.typewriter }),
   "View: Toggle Memory and CPU Use": () => apply({ monitor: !p.monitor }),
+  ...(native && { "Settings: Check for Updates": checkForUpdates }),
   "Math: Toggle Keyword Expansion": () => apply({ expand: !p.expand }),
   "Math: Symbol Dictionary": () => dictionary(),
   "Go: Outline": () => outline(),
@@ -982,6 +984,7 @@ async function start() {
       sidebar?.mark();
     });
     if (!session.root) reload(await api.buffer());
+    await updates({ flush, toast }, p.updates);
     await win.onCloseRequested(async (e) => {
       if (path && revision !== saved) {
         e.preventDefault();
