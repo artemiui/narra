@@ -296,7 +296,7 @@ function stamp() {
 }
 
 /** Saves images and inserts each as its own `![](path)` line at `pos`. */
-async function insertImages(view: EditorView, files: File[], pos: number, host: MediaHost) {
+export async function insertImages(view: EditorView, files: File[], pos: number, host: MediaHost) {
   try {
     const links: string[] = [];
     for (const file of files) {
