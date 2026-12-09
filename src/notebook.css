@@ -54,6 +54,11 @@
 .cell:is(.editing, :focus-visible) .index {
   color: color-mix(in srgb, var(--ink) 80%, var(--paper));
 }
+/* Over a background image the numbers and grip sit on the picture, not the paper. */
+.pictured .gutter :is(.index, .grip) {
+  color: color-mix(in srgb, var(--ink) 85%, var(--paper));
+  filter: drop-shadow(0 0 3px var(--paper));
+}
 .cell .grip {
   position: absolute;
   top: calc(16px + (var(--cell-line) - 16px) / 2);

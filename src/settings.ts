@@ -321,7 +321,7 @@ export function settings(
 
   /** The window's background: the theme's page, or an image behind glass panels. */
   function background() {
-    const { r, name } = row("Background", "An image shows behind the notes; the sidebar and composer blur it");
+    const { r, name } = row("Background", "An image behind the notes, blurred under the sidebar and composer");
     const seg = el("div", "seg");
     seg.setAttribute("role", "radiogroup");
     seg.setAttribute("aria-label", "Background");
