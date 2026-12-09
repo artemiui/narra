@@ -5,7 +5,12 @@
 #channel {
   --gutter: 52px;
   --cell-line: calc(var(--cell-size) * var(--leading));
-  --panel: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
+  /* A cell is part of the page: the paper, a hair lighter at its top (darker in light
+     themes), fading toward the paper. No outline, no lift. */
+  --cell-top: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  --cell-end: color-mix(in srgb, var(--ink) 1%, var(--paper));
+  --cell-tint: color-mix(in srgb, var(--ink) 2.5%, transparent);
+  --tools: color-mix(in srgb, var(--ink) 7%, var(--paper));
   position: relative;
 }
 .stream {
@@ -30,23 +35,26 @@
 }
 .cell > .gutter {
   position: relative;
-  padding: calc(17px + (var(--cell-line) - 12px) / 2) 12px 0 0;
+  padding: calc(16px + (var(--cell-line) - 14px) / 2) 14px 0 0;
   text-align: right;
   user-select: none;
 }
+/* The cell's number: plain tabular figures, set on the middle of its first line. */
 .gutter .index {
-  font: 11px/12px var(--ui-mono);
+  font: 500 11.5px/14px var(--ui);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--muted) 80%, var(--paper));
+}
+.cell:is(:hover, .informed) .index {
   color: var(--muted);
 }
-.cell.editing .index,
-.cell:focus-visible .index {
-  color: var(--accent);
+.cell:is(.editing, :focus-visible) .index {
+  color: color-mix(in srgb, var(--ink) 80%, var(--paper));
 }
 .cell .grip {
   position: absolute;
-  top: calc(17px + (var(--cell-line) - 16px) / 2);
+  top: calc(16px + (var(--cell-line) - 16px) / 2);
   left: 2px;
   display: grid;
   place-items: center;
@@ -70,39 +78,46 @@
 }
 .cell > .panel {
   position: relative;
+  isolation: isolate;
   min-width: 0;
   padding: 16px 20px;
-  border: 1px solid var(--edge);
   border-radius: 10px;
-  background: var(--panel);
-  transition: background-color 140ms var(--ease);
+  background: linear-gradient(180deg, var(--cell-top), var(--cell-end));
+}
+/* Hover, focus and editing deepen the same gradient: a layer that fades in. */
+.cell > .panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(180deg, var(--cell-tint), transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms var(--ease);
 }
 /* The focused or edited cell: a thin accent edge on the left, as in Jupyter. */
 .cell > .panel::before {
   content: "";
   position: absolute;
-  top: 12px;
-  bottom: 12px;
-  left: -1px;
+  top: 14px;
+  bottom: 14px;
+  left: 0;
   width: 2px;
   border-radius: 0 2px 2px 0;
   background: var(--accent);
   opacity: 0;
   transition: opacity 140ms var(--ease);
 }
-.cell:hover > .panel {
-  border-color: color-mix(in srgb, var(--ink) 15%, transparent);
+.cell:is(:hover, .informed) > .panel::after {
+  opacity: 0.6;
 }
-.cell:focus-visible > .panel,
-.cell.informed > .panel {
-  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+.cell:focus-visible > .panel::after,
+.cell.editing > .panel::after {
+  opacity: 1;
 }
 .cell:focus-visible > .panel::before {
-  opacity: 0.7;
-}
-.cell.editing > .panel {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--edge));
-  background: color-mix(in srgb, var(--ink) 4.5%, var(--paper));
+  opacity: 0.6;
 }
 .cell.editing > .panel::before {
   opacity: 1;
@@ -110,12 +125,13 @@
 .cell.dragging {
   opacity: 0.4;
 }
-.cell.flash > .panel {
+.cell.flash > .panel::after {
   animation: cell-flash 1.6s var(--ease);
 }
 @keyframes cell-flash {
   from {
-    background: color-mix(in srgb, var(--accent) 16%, var(--paper));
+    opacity: 1;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
 }
 
@@ -233,9 +249,8 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--edge);
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--tools);
   opacity: 0;
   transform: translateY(-2px);
   pointer-events: none;
@@ -524,7 +539,7 @@
   flex: 1;
 }
 .trash-row .count {
-  font: 11px var(--ui-mono);
+  font: 500 11.5px var(--ui);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
@@ -567,7 +582,7 @@ body.trashing header {
 .trash-count {
   padding-top: 3px;
   color: var(--muted);
-  font: 11.5px var(--ui-mono);
+  font: 12px var(--ui);
   font-variant-numeric: tabular-nums;
 }
 .trash-clear {
@@ -604,12 +619,19 @@ body.trashing header {
   align-items: center;
   gap: 12px;
   padding: 12px 12px 12px 14px;
-  border: 1px solid var(--edge);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ink) 3%, var(--paper)),
+    color-mix(in srgb, var(--ink) 1%, var(--paper))
+  );
 }
 .trash-item:hover {
-  border-color: color-mix(in srgb, var(--ink) 15%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ink) 4.5%, var(--paper)),
+    color-mix(in srgb, var(--ink) 1.5%, var(--paper))
+  );
 }
 .trash-kind {
   display: grid;
