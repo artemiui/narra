@@ -1151,31 +1151,102 @@ dialog:has(.palette) {
   position: relative;
   display: flex;
   align-items: center;
+  gap: 6px;
   height: 28px;
-  padding: 0 8px 0 calc(22px + var(--depth) * 14px);
+  padding: 0 8px 0 calc(8px + var(--depth) * 12px);
   border-radius: 6px;
   white-space: nowrap;
   color: color-mix(in srgb, var(--ink) 82%, var(--paper));
 }
 .row .name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chev {
-  position: absolute;
-  left: calc(5px + var(--depth) * 14px);
-  top: 7px;
-  width: 14px;
-  height: 14px;
+/* Channels: a note (#) or a board (bookmark), then its name. */
+.row .glyph {
+  flex: none;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.row .glyph svg,
+.results .row-icon svg {
+  width: 16px;
+  height: 16px;
   fill: none;
-  stroke: var(--muted);
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.row[aria-selected="true"] .glyph {
+  color: var(--soft);
+}
+/* Categories: folders as quiet collapsible headers above their channels. */
+.row.category {
+  gap: 2px;
+  height: 26px;
+  margin-top: 10px;
+  padding-left: calc(2px + var(--depth) * 12px);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+#tree > .row.category:first-child {
+  margin-top: 2px;
+}
+.row.category:hover {
+  background: none;
+  color: var(--ink);
+}
+.chev {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
-  transition: transform 120ms ease-out;
+  transform: rotate(-90deg);
+  transition: transform 120ms var(--ease);
 }
 .row[aria-expanded="true"] .chev {
-  transform: rotate(90deg);
+  transform: none;
+}
+.row.category .add {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 -4px 0 auto;
+  border-radius: 4px;
+  color: var(--muted);
+  visibility: hidden;
+}
+.row.category:hover .add,
+.row.category:focus-visible .add,
+.row.category .add[aria-expanded="true"] {
+  visibility: visible;
+}
+.row.category .add:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.row.category .add svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.results .row-icon {
+  flex: none;
+  display: grid;
+  color: var(--muted);
 }
 .row:hover {
   background: color-mix(in srgb, var(--ink) 5%, transparent);
@@ -1200,7 +1271,7 @@ dialog:has(.palette) {
   flex: 1;
   min-width: 0;
   height: 24px;
-  margin-left: -7px;
+  margin-left: -4px;
   padding: 0 6px;
   border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent);
   border-radius: 4px;
