@@ -1,0 +1,138 @@
+/* Sidebar tabs and the Later queue. Uses the shared tokens from style.css only. */
+.side-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 0 8px 6px;
+}
+.side-tabs button {
+  flex: 1;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.side-tabs button:hover {
+  color: var(--ink);
+}
+.side-tabs button[aria-selected="true"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  font-weight: 500;
+}
+.later {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.later[hidden] {
+  display: none;
+}
+.later-add {
+  flex: none;
+  padding: 2px 8px 8px;
+}
+.later-add input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.later-add input:focus {
+  border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+.later-list {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 8px 16px;
+  outline: none;
+  scrollbar-width: thin;
+}
+.later-list:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.later-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.later-thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+/* Reels and shorts keep their portrait frame. */
+.later-card.reel .later-thumb {
+  display: flex;
+  justify-content: center;
+  background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+}
+.later-card.reel .later-thumb img {
+  width: 60%;
+  aspect-ratio: 9 / 16;
+}
+.later-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 4px;
+  min-width: 0;
+}
+.later-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.later-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.later-kind {
+  align-self: flex-start;
+  padding: 0 6px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+.later-actions {
+  display: flex;
+  gap: 2px;
+  padding: 0 6px 6px;
+}
+.later-actions .icon {
+  width: 26px;
+  height: 26px;
+}
+.later-done .later-card {
+  opacity: 0.65;
+  margin-top: 8px;
+}
+.later-done summary {
+  padding: 4px 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: default;
+}
