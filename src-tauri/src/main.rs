@@ -1064,6 +1064,25 @@ async fn board_add_image(
         .await
         .map_err(err)?
 }
+/// The folder of window background images, copied there so the originals can move.
+fn backgrounds_dir() -> Result<PathBuf> {
+    Ok(home()?.join("backgrounds"))
+}
+#[tauri::command]
+fn backgrounds() -> Result<PathBuf> {
+    backgrounds_dir()
+}
+/// Copies a chosen image into the backgrounds folder and returns its stored name.
+#[tauri::command]
+async fn set_background(path: PathBuf) -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fs::read(&path).map_err(err)?;
+        let ext = later::image_type(&bytes).ok_or("Choose a PNG, JPEG, WebP or GIF image")?;
+        Ok(later::store(&backgrounds_dir()?, &bytes, ext)?.0)
+    })
+    .await
+    .map_err(err)?
+}
 /// The folder that holds saved images, for showing them as local files.
 #[tauri::command]
 fn later_images() -> Result<PathBuf> {
@@ -1335,6 +1354,8 @@ fn run() -> Result<()> {
                 board_add_image,
                 later_images,
                 later_attach_image,
+                backgrounds,
+                set_background,
                 save_attachment,
                 usage,
                 update::update_check,
@@ -1346,6 +1367,10 @@ fn run() -> Result<()> {
                 if let Ok(cache) = preview_cache() {
                     let _ = std::fs::create_dir_all(&cache);
                     let _ = app.asset_protocol_scope().allow_directory(&cache, true);
+                }
+                if let Ok(dir) = backgrounds_dir() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = app.asset_protocol_scope().allow_directory(&dir, true);
                 }
                 if let Ok(images) = later_images_dir() {
                     let _ = std::fs::create_dir_all(&images);
