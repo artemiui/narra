@@ -1,5 +1,5 @@
 //! Link previews. A URL on a line of its own becomes a card: Rust fetches its metadata
-//! once (oEmbed for YouTube, Vimeo and X, OpenGraph tags for everything else), downloads
+//! once (oEmbed for YouTube, Vimeo, TikTok and X, OpenGraph tags for everything else), downloads
 //! the thumbnail, and caches both under `~/.narra/cache/previews`. The webview only ever
 //! shows local files, so nothing loads from remote sites while you write, and cards work
 //! offline after the first fetch.
@@ -24,7 +24,7 @@ const IMAGE_LIMIT: u64 = 6_000_000;
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 pub struct Preview {
     pub url: String,
-    /// "video", "post" or "page".
+    /// "video", "reel" (a portrait short video), "post" or "page".
     pub kind: String,
     pub title: Option<String>,
     pub description: Option<String>,
@@ -77,6 +77,34 @@ pub fn host_of(url: &str) -> Option<String> {
         host.split(':').next()?.to_owned()
     };
     (!host.is_empty()).then_some(host)
+}
+
+/// Lowercase path of an http(s) URL, without query or fragment.
+fn path_of(url: &str) -> String {
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    rest.find('/').map_or(String::new(), |i| rest[i..].to_owned())
+}
+
+/// Portrait short videos: Instagram reels and posts, YouTube Shorts and TikTok videos.
+pub fn is_reel(url: &str) -> bool {
+    let Some(host) = host_of(url) else {
+        return false;
+    };
+    let bare = host.trim_start_matches("www.").trim_start_matches("m.");
+    let path = path_of(url);
+    match bare {
+        "instagram.com" => ["/reel/", "/reels/", "/p/"]
+            .iter()
+            .any(|p| path.contains(p)),
+        "youtube.com" => path.starts_with("/shorts/"),
+        "tiktok.com" => path.contains("/video/"),
+        _ => false,
+    }
 }
 
 /// Hosts that point into the local machine or network are never fetched automatically.
@@ -337,6 +365,9 @@ fn fetch(url: &str, host: &str) -> Result<Meta> {
             "Vimeo",
         );
     }
+    if bare == "tiktok.com" || bare == "vm.tiktok.com" {
+        return oembed("https://www.tiktok.com/oembed?url=", url, "video", "TikTok");
+    }
     if (bare == "twitter.com" || bare == "x.com") && url.contains("/status/") {
         return tweet(url);
     }
@@ -394,6 +425,9 @@ pub fn preview(cache: &Path, url: &str) -> Result<Preview> {
     {
         if cached.ok || now().saturating_sub(cached.fetched) < RETRY_FAILED_AFTER {
             cached.image = cached.image.filter(|p| p.exists());
+            if cached.ok && is_reel(url) {
+                cached.kind = "reel".into();
+            }
             return Ok(cached);
         }
     }
@@ -409,7 +443,7 @@ pub fn preview(cache: &Path, url: &str) -> Result<Preview> {
         match fetch(url, &host) {
             Ok(meta) => Preview {
                 url: url.to_owned(),
-                kind: meta.kind.into(),
+                kind: if is_reel(url) { "reel" } else { meta.kind }.into(),
                 title: clip(meta.title, 200),
                 description: clip(meta.description, 420),
                 site: clip(meta.site, 60),
@@ -457,6 +491,33 @@ mod tests {
         for h in ["example.com", "8.8.8.8", "www.youtube.com"] {
             assert!(!private(h), "{h}");
         }
+    }
+
+    #[test]
+    fn classifies_reels() {
+        for url in [
+            "https://www.instagram.com/reel/C1a2b3/",
+            "https://instagram.com/p/C1a2b3/?igsh=x",
+            "https://www.instagram.com/someone/reel/C1a2b3/",
+            "https://www.youtube.com/shorts/abc123",
+            "https://m.youtube.com/shorts/abc123?feature=share",
+            "https://www.tiktok.com/@user/video/7300000000000000000",
+        ] {
+            assert!(is_reel(url), "{url}");
+        }
+        for url in [
+            "https://www.instagram.com/someone/",
+            "https://www.youtube.com/watch?v=abc",
+            "https://www.youtube.com/watch?v=x#/shorts/y",
+            "https://www.tiktok.com/@user",
+            "https://example.com/shorts/abc",
+            "https://example.com/?u=https://www.youtube.com/shorts/abc",
+            "not a url",
+        ] {
+            assert!(!is_reel(url), "{url}");
+        }
+        assert_eq!(path_of("https://A.com/B/c?d#e"), "/b/c");
+        assert_eq!(path_of("https://a.com"), "");
     }
 
     #[test]
@@ -509,6 +570,8 @@ mod live {
         for url in [
             "https://www.youtube.com/watch?v=jNQXAC9IVRw",
             "https://vimeo.com/76979871",
+            "https://www.tiktok.com/@scout2015/video/6718335390845095173",
+            "https://www.instagram.com/reel/C0000000000/",
             "https://twitter.com/jack/status/20",
             "https://github.com/tauri-apps/tauri",
             "https://en.wikipedia.org/wiki/Pterocarpus_indicus",

@@ -16,7 +16,7 @@ import { refreshLinks } from "./links";
 
 export type Preview = {
   url: string;
-  kind: "video" | "post" | "page";
+  kind: "video" | "reel" | "post" | "page";
   title: string | null;
   description: string | null;
   site: string | null;
@@ -42,6 +42,8 @@ export type MediaHost = {
   fail(e: unknown): void;
 };
 
+/** Short, portrait videos show like videos in notes. */
+const kindOf = (p: Preview) => (p.kind === "reel" ? "video" : p.kind);
 export const isWebUrl = (s: string) => /^(https?:\/\/|mailto:)\S+$/i.test(s.trim());
 const domain = (url: string) => url.replace(/^[a-z]+:\/\/(www\.)?/i, "").split(/[/?#]/)[0];
 
@@ -123,7 +125,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
 }
 
 function fillCard(card: HTMLElement, p: Preview, view: EditorView) {
-  card.className = "cm-embed " + (p.ok ? p.kind : "plain");
+  card.className = "cm-embed " + (p.ok ? kindOf(p) : "plain");
   card.replaceChildren();
   const body = el("span", "cm-embed-body");
   const site = el("span", "cm-embed-site", [p.site, p.kind === "post" ? null : p.author].filter(Boolean).join(" · ") || domain(p.url));
@@ -142,10 +144,10 @@ function fillCard(card: HTMLElement, p: Preview, view: EditorView) {
     img.onload = () => view.requestMeasure();
     img.src = convertFileSrc(p.image);
     thumb.append(img);
-    if (p.kind === "video") thumb.append(el("span", "cm-embed-play"));
+    if (kindOf(p) === "video") thumb.append(el("span", "cm-embed-play"));
   }
   // Videos lead with a large thumbnail; pages keep a small one at the side.
-  if (thumb && p.kind === "video") card.append(thumb, body);
+  if (thumb && kindOf(p) === "video") card.append(thumb, body);
   else card.append(body, ...(thumb ? [thumb] : []));
   view.requestMeasure();
 }
