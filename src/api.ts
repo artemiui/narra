@@ -37,8 +37,11 @@ export const itemKey = (i: LaterItem) => (i.kind === "link" ? i.url : i.file);
 export type Board = { version: number; items: LaterItem[] };
 export const isBoard = (rel: string) => /\.later$/i.test(rel);
 export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
-/** One cell of a channel (a note file). `line` is where its body starts in the file. */
-export type Cell = { id: string; created: string; body: string; line: number };
+/**
+ * One cell of a channel (a note file). `line` is where its body starts in the file;
+ * `edited` is when Narra last changed the body, absent until it does.
+ */
+export type Cell = { id: string; created: string; edited?: string; body: string; line: number };
 export type SavedCells = { buffer: Buffer; written: boolean; cells: Cell[] };
 
 export const api = {

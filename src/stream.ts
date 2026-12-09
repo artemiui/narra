@@ -81,8 +81,9 @@ export class Stream {
   private drafts = new Map<string, string>();
   private editor: EditorView;
   private editing: string | null = null;
-  /** The body before editing began, for undoing a delete-by-emptying. */
+  /** The body and edit time before editing began, for when the text ends up unchanged. */
   private before = "";
+  private beforeEdited: string | undefined;
   private dirty = false;
   private timer = 0;
   private saving: Promise<void> = Promise.resolve();
@@ -174,7 +175,8 @@ export class Stream {
     else if (editing) {
       // The text being typed wins over the disk for that one cell.
       const typed = this.editor.state.doc.toString();
-      cells = cells.map((c) => (c.id === editing ? { ...c, body: typed } : c));
+      const edited = this.cells.find((c) => c.id === editing)?.edited;
+      cells = cells.map((c) => (c.id === editing ? { ...c, body: typed, edited } : c));
     }
     const ids = new Set(cells.map((c) => c.id));
     for (const [id, n] of this.nodes)
@@ -317,6 +319,7 @@ export class Stream {
       n = this.nodes.get(id);
     if (!cell || !n) return;
     this.before = cell.body;
+    this.beforeEdited = cell.edited;
     this.editing = id;
     n.classList.add("editing");
     const body = n.querySelector<HTMLElement>(".body")!;
@@ -339,7 +342,12 @@ export class Stream {
             ]),
           ),
           this.host.extensions(""),
-          EditorView.updateListener.of((u) => u.docChanged && this.schedule()),
+          EditorView.updateListener.of((u) => {
+            if (!u.docChanged) return;
+            const now = this.cells.find((c) => c.id === id);
+            if (now) now.edited = isoNow();
+            this.schedule();
+          }),
           EditorView.domEventHandlers({ blur: () => this.blurred() }),
           EditorView.contentAttributes.of({ "aria-label": "Edit note" }),
         ],
@@ -371,6 +379,7 @@ export class Stream {
     this.stopEditing();
     const cell = this.cells.find((c) => c.id === id);
     if (!cell) return;
+    if (!text.trim() || text === this.before) cell.edited = this.beforeEdited;
     if (!text.trim()) {
       cell.body = this.before;
       this.remove(id);
