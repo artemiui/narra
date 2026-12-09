@@ -1014,6 +1014,9 @@ dialog:has(.palette) {
   font-size: 12px;
   color: var(--muted);
 }
+.results small.mono {
+  font: 11.5px/1.5 var(--ui-mono);
+}
 .results mark {
   background: none;
   color: inherit;
@@ -1077,15 +1080,41 @@ dialog:has(.palette) {
   gap: 2px;
   padding: 0 6px 0 16px;
 }
-.side-head strong {
-  flex: 1;
+/* The workspace name opens the workspace menu. */
+.side-head .space {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
+  height: 26px;
+  margin: 0 auto 0 -6px;
+  padding: 0 4px 0 6px;
+  border-radius: 6px;
   font-size: 12.5px;
   font-weight: 600;
+}
+.side-head .space span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  pointer-events: none;
+}
+.side-head .space svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.side-head .space:hover,
+.side-head .space[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.side-head .space:hover svg,
+.side-head .space[aria-expanded="true"] svg {
+  stroke: var(--ink);
 }
 .icon {
   width: 28px;
@@ -1336,6 +1365,125 @@ dialog:has(.palette) {
   height: 1px;
   margin: 4px 8px;
   background: var(--edge);
+}
+/* Workspace menu: check, name, row tools on hover, the focused path at the bottom */
+.menu.spaces {
+  min-width: 240px;
+  max-width: 340px;
+  box-shadow: none;
+}
+.menu.spaces button {
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 8px 0 4px;
+}
+.menu .check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.menu .check svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.menu .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu small {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.menu button:has(small) .label {
+  color: var(--muted);
+}
+.menu-row {
+  position: relative;
+}
+.menu-acts {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: none;
+  gap: 1px;
+}
+.menu-row:is(:hover, :focus-within) .menu-acts {
+  display: flex;
+}
+.menu-row:is(:hover, :focus-within) > button {
+  padding-right: 52px;
+}
+.menu-row:is(:hover, :focus-within) small {
+  display: none;
+}
+.menu .menu-acts .icon {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 4px;
+}
+.menu .menu-acts .icon svg {
+  width: 13px;
+  height: 13px;
+}
+.menu-foot {
+  margin: 4px -4px -4px;
+  padding: 7px 12px 8px;
+  border-top: 1px solid var(--edge);
+  font: 11px/1.2 var(--ui-mono);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-foot:empty {
+  display: none;
+}
+/* New workspace dialog */
+.new-space input.text {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--paper);
+  font-size: 14px;
+}
+.new-space input.text:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.new-space .where {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 20px;
+}
+.new-space .where code {
+  flex: 1;
+  min-width: 0;
+  font: 11.5px/1.3 var(--ui-mono);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.new-space .where .quiet {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 /* Status toast */
 #toast {

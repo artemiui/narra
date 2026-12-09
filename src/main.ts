@@ -13,10 +13,10 @@ import { engine, preview, inMath, insertTemplate, equationRanges } from "./edito
 import { structures } from "./commands/structures";
 import { symbols } from "./commands/symbols";
 import { appearance, settings, defaults, readPreferences, type Pref } from "./settings";
-import { api, native, split, trashName, type Buffer, type Session, type Tree } from "./api";
+import { api, native, split, trashName, type Buffer, type Session, type Space, type Tree } from "./api";
 import { choose, type Row } from "./palette";
 import { Sidebar, memory } from "./sidebar";
-import { closeMenu } from "./menu";
+import { closeMenu, elide, menuOpenFrom, showMenu, type MenuItem } from "./menu";
 import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost } from "./links";
 import { syntaxTree } from "@codemirror/language";
 import { media, mediaPreview, type MediaHost } from "./media";
@@ -42,7 +42,7 @@ let path: string | null = null,
 let p = { ...defaults },
   view: EditorView,
   sidebar: Sidebar | null = null,
-  session: Session = { root: null, name: null, welcome: false, recent: [], notesHome: null };
+  session: Session = { root: null, name: null, welcome: false, workspaces: [], notesHome: null };
 const actions: Record<string, () => unknown> = {};
 /** Editor states of recently visited notes, so cursor, scroll and undo survive switching. */
 const states = new Map<string, { state: EditorState; scroll: number }>();
@@ -352,10 +352,10 @@ function screen(kind: "welcome" | "empty" | null, focus = true) {
     h.innerHTML = markSvg + '<span aria-hidden="true">NARRA</span>';
     inner.append(h);
     list.append(choice("Open a folder…", "Ctrl+O", openFolder));
-    if (session.notesHome && !session.recent.includes(session.notesHome))
+    if (session.notesHome && !session.workspaces.some((w) => w.path === session.notesHome))
       list.append(choice("Create a notes folder", session.notesHome, () => switchTo(null)));
-    for (const dir of session.recent.slice(0, 5))
-      list.append(choice(dir.split(/[\\/]/).pop() || dir, dir, () => switchTo(dir)));
+    for (const w of session.workspaces.filter((w) => w.available).slice(0, 5))
+      list.append(choice(w.name, w.path, () => switchTo(w.path)));
     list.append(
       choice("Write without a folder", "", () => {
         session.welcome = false;
@@ -624,7 +624,7 @@ function ago(ms: number) {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 function search() {
-  if (!session.root) return folders();
+  if (!session.root) return spacesPalette();
   const selected = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
   choose({
     title: "Search notes",
@@ -699,7 +699,7 @@ function outline() {
   });
 }
 function finder() {
-  if (!session.root) return folders();
+  if (!session.root) return spacesPalette();
   choose({
     title: "Open note",
     placeholder: "Note name",
@@ -732,28 +732,171 @@ function finder() {
     },
   });
 }
+/**
+ * Opens a folder (null: ~/Notes) in this window: saves the note, swaps the root and
+ * restores that workspace's last note. A window holding a single file or unsaved loose
+ * text keeps it and opens the folder in a window of its own.
+ */
 async function switchTo(folder: string | null) {
-  const here = !session.root && !path && view.state.doc.length === 0;
-  if (await api.openWorkspace(folder, here)) location.reload();
+  if (folder !== null && folder === session.root) return focusEditor();
+  if (!session.root && (path || view.state.doc.length)) return api.openWorkspace(folder);
+  await flush();
+  const next = await api.switchWorkspace(folder);
+  if (next) await enter(next);
+}
+/** Resets everything tied to the old folder and shows the new one. */
+async function enter(next: Session) {
+  clearTimeout(timer);
+  session = next;
+  states.clear();
+  back.length = ahead.length = 0;
+  backlinkSeq++;
+  path = rel = null;
+  revision = saved = 0;
+  external = true;
+  try {
+    view.setState(makeState(""));
+  } finally {
+    external = false;
+  }
+  if (sidebar) sidebar.setRoot(session.name ?? "Notes", session.root!);
+  else mountWorkspace();
+  sidebar!.closeBoard();
+  label();
+  await restoreLast();
 }
 async function openFolder() {
   const folder = await chooseFolder({ directory: true, title: "Open a folder" });
   if (typeof folder === "string") await switchTo(folder);
 }
-function folders() {
+/** Asks for a name and a parent folder, creates the folder and switches to it. */
+function newWorkspace() {
+  let parent = dirname(session.root ?? session.notesHome ?? "");
+  panel.replaceChildren();
+  const h = document.createElement("h1");
+  h.id = "heading";
+  h.textContent = "New workspace";
+  const para = document.createElement("p");
+  para.textContent = "Creates an empty folder for notes.";
+  const form = document.createElement("form");
+  form.className = "new-space";
+  const name = document.createElement("input");
+  name.className = "text";
+  name.placeholder = "Name";
+  name.spellcheck = false;
+  name.setAttribute("aria-label", "Workspace name");
+  const where = document.createElement("div");
+  where.className = "where";
+  const at = document.createElement("code");
+  const show = () => {
+    const sep = parent.includes("\\") ? "\\" : "/";
+    const full = (parent || "Choose a location") + (parent && name.value.trim() ? sep + name.value.trim() : "");
+    at.textContent = elide(full, 52);
+    at.title = full;
+  };
+  const change = document.createElement("button");
+  change.type = "button";
+  change.className = "quiet";
+  change.textContent = "Change…";
+  change.onclick = async () => {
+    const dir = await chooseFolder({ directory: true, title: "Create the workspace in", defaultPath: parent || undefined });
+    if (typeof dir === "string") parent = dir;
+    show();
+    name.focus();
+  };
+  where.append(at, change);
+  const row = document.createElement("footer");
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "quiet";
+  cancel.textContent = "Cancel";
+  cancel.onclick = () => dialog.close();
+  const ok = document.createElement("button");
+  ok.className = "primary";
+  ok.textContent = "Create";
+  row.append(cancel, ok);
+  form.append(name, where, row);
+  name.oninput = show;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!name.value.trim()) return name.focus();
+    if (!parent) return change.click();
+    try {
+      const dir = await api.createWorkspace(parent, name.value);
+      dialog.close();
+      await switchTo(dir);
+    } catch (err) {
+      fail(err);
+    }
+  };
+  show();
+  panel.append(h, para, form);
+  if (!dialog.open) dialog.showModal();
+  name.focus();
+}
+const windowIcon =
+  '<svg viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5L8 8M11.5 9.5v3c0 .6-.4 1-1 1h-7c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1h3"/></svg>';
+const removeIcon = '<svg viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+/** Drops a workspace from the list (never its files), then shows the list again. */
+async function forget(w: Space, again: () => unknown) {
+  session.workspaces = await api.forgetWorkspace(w.path);
+  toast(`Removed “${w.name}” from the list. The folder stays on disk.`);
+  await again();
+}
+function spaceRun(w: Space) {
+  return () => (w.available ? switchTo(w.path) : toast(`Can't find the folder for “${w.name}”`, true));
+}
+/** The workspace menu under the sidebar's name. */
+async function spaceMenu(anchor: HTMLElement) {
+  if (menuOpenFrom(anchor)) return closeMenu();
+  const list = (session.workspaces = await api.workspaces());
+  const items: MenuItem[] = list.map((w) => {
+    const current = w.path === session.root;
+    return {
+      label: w.name,
+      checked: current,
+      note: w.available ? undefined : "Unavailable",
+      detail: w.path,
+      run: spaceRun(w),
+      actions: current
+        ? []
+        : [
+            ...(w.available
+              ? [{ label: "Open in new window", icon: windowIcon, key: "Shift+Enter" as const, run: () => api.openWorkspace(w.path) }]
+              : []),
+            { label: "Remove from list", icon: removeIcon, key: "Delete" as const, run: () => forget(w, () => spaceMenu(anchor)) },
+          ],
+    };
+  });
+  items.push("-", { label: "Open folder…", run: openFolder }, { label: "New workspace…", run: newWorkspace });
+  const r = anchor.getBoundingClientRect();
+  showMenu(r.left, r.bottom + 2, items, fail, { className: "spaces", anchor });
+}
+/** "Switch Workspace…": the same list in the palette. */
+async function spacesPalette() {
+  if (!native) return;
+  const list = (session.workspaces = await api.workspaces());
   choose({
-    title: "Open a folder",
-    placeholder: "Folder",
+    title: "Switch workspace",
+    placeholder: "Workspace",
     onError: fail,
-    source: (q) =>
-      [
-        { label: "Open a folder…", detail: "", run: openFolder },
-        ...session.recent.map((dir) => ({
-          label: dir.split(/[\\/]/).pop() || dir,
-          detail: dir,
-          run: () => switchTo(dir),
-        })),
-      ].filter((r) => (r.label + " " + r.detail).toLowerCase().includes(q.trim().toLowerCase())),
+    source: (q) => [
+      ...ranked(list, q, (w) => w.name + " " + w.path).map((w) => ({
+        label: w.name,
+        detail: w.path,
+        mono: true,
+        hint: w.path === session.root ? "Current" : w.available ? undefined : "Unavailable",
+        run: spaceRun(w),
+      })),
+      ...ranked(
+        [
+          { label: "Open folder…", run: openFolder },
+          { label: "New workspace…", run: newWorkspace },
+        ],
+        q,
+        (r) => r.label,
+      ),
+    ],
   });
 }
 
@@ -777,6 +920,7 @@ const shortcuts: Record<string, string> = {
   "Go: Search All Notes": "Ctrl+Shift+F",
   "Go: Outline": "Ctrl+Shift+O",
   "Go: Follow Link Under Cursor": "Ctrl+Enter",
+  "File: Switch Workspace…": "Ctrl+Alt+O",
 };
 Object.assign(actions, {
   "Settings: Open Preferences": preferences,
@@ -795,6 +939,7 @@ Object.assign(actions, {
   "View: Reset Zoom": () => zoom(defaults.size),
   "File: Save": () => save(true),
   "File: Open Folder…": openFolder,
+  ...(native && { "File: Switch Workspace…": spacesPalette, "File: New Workspace…": newWorkspace }),
   "File: Copy as Markdown": () => navigator.clipboard.writeText(view.state.doc.toString()),
   "File: Copy as HTML": async () => navigator.clipboard.writeText(await safeHTML()),
   "File: Export to PDF": async () => {
@@ -904,6 +1049,40 @@ function reload(buffer: Buffer) {
   }
 }
 
+/** Builds the sidebar and workspace commands the first time a window has a folder. */
+function mountWorkspace() {
+  workspaceActions();
+  document.body.classList.add("workspace");
+  sidebar = new Sidebar(document.querySelector("#sidebar")!, session.name ?? "Notes", session.root!, {
+    open: (target) => openNote(target),
+    current: () => rel,
+    flush,
+    moved,
+    removed,
+    confirm,
+    fail,
+    focusEditor,
+    toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
+    notify: (text) => toast(text),
+    previews: () => p.previews,
+    insert: insertLine,
+    insertImage,
+    board: showBoard,
+    spaces: (anchor) => spaceMenu(anchor).catch(fail),
+  });
+  sideToggle.hidden = false;
+  sideToggle.onclick = () => sidebar!.toggle();
+}
+/** Loads the tree and reopens the workspace's last note, else its most recent one. */
+async function restoreLast() {
+  const root = session.root!;
+  setTree(await api.tree());
+  const last = memory(root).get().last;
+  const first = last && knownTree.notes.includes(last) ? last : ((await api.find(""))[0]?.path ?? null);
+  if (root !== session.root) return; // switched again meanwhile
+  if (first) await openNote(first, "replace").catch(fail);
+  else screen("empty");
+}
 async function start() {
   let b: Buffer = { path: null, text: "", version: 0, rel: null };
   if (native) {
@@ -921,32 +1100,8 @@ async function start() {
   view = new EditorView({ parent: document.querySelector("main")!, state: makeState(b.text) });
   label();
   if (session.root) {
-    workspaceActions();
-    document.body.classList.add("workspace");
-    sidebar = new Sidebar(document.querySelector("#sidebar")!, session.name ?? "Notes", session.root, {
-      open: (target) => openNote(target),
-      current: () => rel,
-      flush,
-      moved,
-      removed,
-      confirm,
-      fail,
-      focusEditor,
-      toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
-      notify: (text) => toast(text),
-      previews: () => p.previews,
-      insert: insertLine,
-      insertImage,
-      board: showBoard,
-    });
-    sideToggle.hidden = false;
-    sideToggle.onclick = () => sidebar!.toggle();
-    setTree(await api.tree());
-    const last = memory(session.root).get().last;
-    const first =
-      last && knownTree.notes.includes(last) ? last : ((await api.find(""))[0]?.path ?? null);
-    if (first) await openNote(first, "replace").catch(fail);
-    else screen("empty");
+    mountWorkspace();
+    await restoreLast();
   } else if (session.welcome) screen("welcome");
   else view.focus();
   let scrollTimer = 0;
@@ -1031,6 +1186,7 @@ window.addEventListener(
       "Ctrl+o": finder,
       "Ctrl+m": dictionary,
       "Ctrl+Shift+o": outline,
+      "Ctrl+Alt+o": spacesPalette,
       "Ctrl+,": preferences,
       "Ctrl+s": () => save(true),
       "Ctrl+=": () => zoom(p.size + 1),

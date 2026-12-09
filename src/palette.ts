@@ -13,6 +13,8 @@ export type Row = {
   /** UTF-16 offsets in `label` and `detail` to emphasize as matches. */
   marks?: number[];
   detailMarks?: number[];
+  /** Sets `detail` in mono, for file paths. */
+  mono?: boolean;
   run: () => unknown;
 };
 
@@ -126,6 +128,7 @@ export function choose(o: Chooser) {
       if (row.detail) {
         const small = emphasize(row.detail, row.detailMarks);
         const wrap = document.createElement("small");
+        if (row.mono) wrap.className = "mono";
         wrap.append(...small.childNodes);
         name.append(wrap);
       }

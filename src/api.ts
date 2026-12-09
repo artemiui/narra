@@ -13,11 +13,14 @@ export type Buffer = {
 };
 export type Tree = { dirs: string[]; notes: string[] };
 export type Hit = { path: string; indices: number[]; mtime: number };
+/** A folder the user has opened as a workspace; `available` is false when it's missing. */
+export type Space = { path: string; name: string; lastOpened: number; available: boolean };
 export type Session = {
   root: string | null;
   name: string | null;
   welcome: boolean;
-  recent: string[];
+  /** Known workspaces, most recent first. */
+  workspaces: Space[];
   notesHome: string | null;
 };
 type Changed = { rel: string; tree: Tree; updated: number };
@@ -47,8 +50,13 @@ export const api = {
   rename: (from: string, to: string) => invoke<Changed>("rename_entry", { from, to }),
   trash: (rel: string) => invoke<Tree>("trash_entry", { rel }),
   reveal: (rel: string | null) => invoke<void>("reveal_entry", { rel }),
-  openWorkspace: (path: string | null, here: boolean) =>
-    invoke<boolean>("open_workspace", { path, here }),
+  /** Opens a folder (null: ~/Notes) in its own window, or focuses the one that has it. */
+  openWorkspace: (path: string | null) => invoke<void>("open_workspace", { path }),
+  /** Swaps this window's folder in place; null when another window has it and was focused. */
+  switchWorkspace: (path: string | null) => invoke<Session | null>("switch_workspace", { path }),
+  workspaces: () => invoke<Space[]>("workspaces"),
+  forgetWorkspace: (path: string) => invoke<Space[]>("forget_workspace", { path }),
+  createWorkspace: (parent: string, name: string) => invoke<string>("create_workspace", { parent, name }),
   linkPreview: (url: string) => invoke<Preview>("link_preview", { url }),
   cachedImage: (url: string) => invoke<string>("cached_image", { url }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

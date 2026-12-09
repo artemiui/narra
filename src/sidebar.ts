@@ -15,6 +15,8 @@ export type Host = LaterHost & {
   focusEditor(): void;
   toggled(open: boolean): void;
   notify(text: string): void;
+  /** Opens the workspace menu under the header's name. */
+  spaces(anchor: HTMLElement): void;
 };
 
 type Entry = { name: string; path: string; dir: boolean; kids: Entry[] };
@@ -95,7 +97,7 @@ export class Sidebar {
     this.expanded = new Set(saved.expanded ?? []);
     el.innerHTML = `
       <div class="side-head" data-tauri-drag-region>
-        <strong></strong>
+        <button class="space" type="button" aria-haspopup="menu" aria-expanded="false"><span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.5l3 3 3-3"/></svg></button>
         <button class="icon" data-act="note" aria-label="New note" title="New note (Ctrl+N)"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
         <button class="icon" data-act="folder" aria-label="New folder" title="New folder"><svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/><path d="M8 7.2v3.6M6.2 9h3.6"/></svg></button>
         <button class="icon" data-act="board" aria-label="New board" title="New board" hidden><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
@@ -107,8 +109,9 @@ export class Sidebar {
       <div id="tree" role="tree" aria-label="Notes"></div>
       <div class="later" role="tabpanel" aria-label="Later" hidden></div>
       <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>`;
-    el.querySelector("strong")!.textContent = name;
-    el.querySelector<HTMLElement>("strong")!.title = root;
+    const space = el.querySelector<HTMLButtonElement>(".space")!;
+    space.onclick = () => host.spaces(space);
+    this.label(name, root);
     this.list = el.querySelector("#tree")!;
     this.later = new Later(el.querySelector(".later")!, host);
     for (const b of el.querySelectorAll<HTMLElement>("[data-tab]"))
@@ -120,6 +123,25 @@ export class Sidebar {
     this.width(saved.width ?? 248);
     this.wire();
     this.toggle(saved.open ?? true, false);
+  }
+
+  private label(name: string, root: string) {
+    const space = this.el.querySelector<HTMLElement>(".space")!;
+    space.querySelector("span")!.textContent = name;
+    space.title = root;
+    space.setAttribute("aria-label", `Workspace ${name}, switch workspace`);
+  }
+
+  /** Points the sidebar at another workspace; Later boards are global and stay. */
+  setRoot(name: string, root: string) {
+    this.store = memory(root);
+    this.expanded = new Set(this.store.get().expanded ?? []);
+    this.focused = null;
+    this.editing = null;
+    this.tree = { dirs: [], notes: [] };
+    this.nodes = [];
+    this.label(name, root);
+    this.render();
   }
 
   get visible() {
