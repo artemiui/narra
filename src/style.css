@@ -1184,7 +1184,7 @@ dialog:has(.palette) {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
   font: 600 21px/1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   letter-spacing: 0.42em;
 }
