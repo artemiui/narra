@@ -1,3 +1,4 @@
+mod later;
 mod links;
 mod monitor;
 mod preview;
@@ -654,6 +655,25 @@ async fn link_preview(url: String) -> Result<preview::Preview> {
         .await
         .map_err(err)?
 }
+fn later_file() -> Result<PathBuf> {
+    Ok(home()?.join("later.json"))
+}
+#[tauri::command]
+fn later_list() -> Result<Vec<later::Item>> {
+    Ok(later::list(&later_file()?))
+}
+#[tauri::command]
+fn later_add(url: String) -> Result<Vec<later::Item>> {
+    later::add(&later_file()?, &url)
+}
+#[tauri::command]
+fn later_set_done(url: String, done: bool) -> Result<Vec<later::Item>> {
+    later::set_done(&later_file()?, &url, done)
+}
+#[tauri::command]
+fn later_remove(url: String) -> Result<Vec<later::Item>> {
+    later::remove(&later_file()?, &url)
+}
 /// A remote image from a note, downloaded once into the cache.
 #[tauri::command]
 async fn cached_image(url: String) -> Result<PathBuf> {
@@ -879,6 +899,10 @@ fn run() -> Result<()> {
                 link_preview,
                 cached_image,
                 open_url,
+                later_list,
+                later_add,
+                later_set_done,
+                later_remove,
                 save_attachment,
                 usage
             ])
