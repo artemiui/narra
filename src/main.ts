@@ -99,7 +99,9 @@ function confirm(heading: string, detail: string, action: string) {
     ok.focus();
   });
 }
+let boardShown = false;
 function label() {
+  if (boardShown) return;
   const dirty = revision !== saved ? "•  " : "";
   title.replaceChildren(dirty);
   let name: string;
@@ -283,7 +285,7 @@ const focusEditor = () => {
 };
 /** Puts a URL on a line of its own at the cursor, where it shows as a link card. */
 function insertLine(url: string) {
-  if (!blank.hidden) return toast("Open a note to insert the link", true);
+  if (!blank.hidden || (boardShown && !rel && !path)) return toast("Open a note to insert the link", true);
   const line = view.state.doc.lineAt(view.state.selection.main.head);
   const blankLine = !line.text.trim();
   const insert = blankLine ? url : "\n" + url;
@@ -291,9 +293,21 @@ function insertLine(url: string) {
   view.dispatch({
     changes: { from, to: line.to, insert },
     selection: { anchor: from + insert.length },
-    scrollIntoView: true,
+    scrollIntoView: !boardShown,
   });
-  view.focus();
+  // From a Later board the note stays out of sight; say where the link went.
+  if (boardShown) toast(`Inserted into ${rel ? split(rel).name : "the open note"}`);
+  else view.focus();
+}
+/** Swaps the editor for a Later board (its name) and back (null). */
+function showBoard(name: string | null) {
+  boardShown = name !== null;
+  document.body.classList.toggle("boarding", boardShown);
+  if (name === null) label();
+  else {
+    title.replaceChildren(name);
+    document.title = [name, "Later", "Narra"].join(" — ");
+  }
 }
 /** Shows the welcome screen, the "no note open" screen, or the editor (null). */
 function screen(kind: "welcome" | "empty" | null, focus = true) {
@@ -519,6 +533,7 @@ function show(b: Buffer) {
 /** Swaps the window's note in place. `how` decides what happens to back/forward history. */
 async function openNote(target: string | null, how: "push" | "back" | "ahead" | "replace" = "push") {
   if (!session.root) return;
+  sidebar?.closeBoard();
   if (target !== null && target === rel) return focusEditor();
   await flush();
   const b = await api.openNote(target);
@@ -906,6 +921,7 @@ async function start() {
       notify: (text) => toast(text),
       previews: () => p.previews,
       insert: insertLine,
+      board: showBoard,
     });
     sideToggle.hidden = false;
     sideToggle.onclick = () => sidebar!.toggle();
