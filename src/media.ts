@@ -170,7 +170,7 @@ class EmbedWidget extends WidgetType {
     card.querySelector(".cm-embed-body")!.append(el("span", "cm-embed-site", domain(this.url)), el("span", "cm-embed-url", this.url));
     const edit = el("button", "cm-embed-edit", "Edit");
     edit.type = "button";
-    edit.title = "Edit the link";
+    edit.title = "Edit link";
     edit.onmousedown = (e) => e.preventDefault();
     edit.onclick = (e) => {
       e.stopPropagation();

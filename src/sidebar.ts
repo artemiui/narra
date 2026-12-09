@@ -214,7 +214,7 @@ export class Sidebar {
     const name = dir ? path.slice(path.lastIndexOf("/") + 1) : split(path).name;
     const ok = await this.host.confirm(
       `Move “${name}” to the ${trashName}?`,
-      dir ? "The folder and everything inside it can be restored from there." : "You can restore it from there.",
+      "You can restore it from there.",
       `Move to ${trashName}`,
     );
     if (!ok) return;

@@ -122,10 +122,6 @@ body:not(.boarding) #board,
   font-size: 13.5px;
   line-height: 1.7;
 }
-.board-empty b {
-  color: var(--ink);
-  font-weight: 500;
-}
 .board-empty kbd {
   padding: 1px 5px;
   border: 1px solid var(--edge);
@@ -166,6 +162,7 @@ body:not(.boarding) #board,
 }
 .pin-thumb {
   position: relative;
+  overflow: hidden;
   aspect-ratio: 16 / 9;
   background: color-mix(in srgb, var(--ink) 6%, var(--paper));
 }
@@ -179,6 +176,15 @@ body:not(.boarding) #board,
   object-fit: cover;
   opacity: 0;
   transition: opacity 180ms ease-out;
+}
+/* Set by board.ts: the portrait frame inside a letterboxed thumbnail, centered to fill the card. */
+.pin-thumb img.boxed {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  height: auto;
+  transform: translate(-50%, -50%);
 }
 .pin-thumb img.in {
   opacity: 1;

@@ -133,10 +133,9 @@ function monitor() {
       if (run !== usageRun) return;
       usageEl.textContent = `Narra ${megabytes(u.memory)} · CPU ${u.cpu.toFixed(1)}%`;
       usageEl.title =
-        `Narra itself, as Task Manager shows it: ${megabytes(u.memory)} of memory, ${u.cpu.toFixed(1)}% CPU.
+        `Narra: ${megabytes(u.memory)} memory, ${u.cpu.toFixed(1)}% CPU
 ` +
-        `The editor is drawn by a web view (${u.helpers} helper processes) using another ` +
-        `${megabytes(u.webviewMemory)} and ${u.webviewCpu.toFixed(1)}% CPU.`;
+        `Web view, ${u.helpers} helper processes: ${megabytes(u.webviewMemory)} memory, ${u.webviewCpu.toFixed(1)}% CPU`;
     })
     .catch(() => (usageEl.hidden = true))
     .finally(() => {
@@ -213,7 +212,7 @@ async function flush() {
 function raw() {
   if (dialog.open) dialog.close();
   if (native) invoke("open_config").catch(fail);
-  else message("Raw configuration", "The desktop app stores preferences in ~/.narra/config.json.");
+  else message("config.json", "The desktop app keeps preferences in ~/.narra/config.json.");
 }
 function preferences() {
   settings(panel, p, apply, raw);
@@ -321,9 +320,12 @@ function screen(kind: "welcome" | "empty" | null, focus = true) {
     const b = document.createElement("button");
     const t = document.createElement("span");
     t.textContent = text;
-    const d = document.createElement(detail.startsWith("Ctrl") ? "kbd" : "small");
-    d.textContent = detail;
-    b.append(t, d);
+    b.append(t);
+    if (detail) {
+      const d = document.createElement(detail.startsWith("Ctrl") ? "kbd" : "small");
+      d.textContent = detail;
+      b.append(d);
+    }
     b.onclick = () => Promise.resolve(run()).catch(fail);
     return b;
   };
@@ -334,16 +336,14 @@ function screen(kind: "welcome" | "empty" | null, focus = true) {
     h.className = "brand";
     h.setAttribute("aria-label", "Narra");
     h.innerHTML = markSvg + '<span aria-hidden="true">NARRA</span>';
-    const intro = document.createElement("p");
-    intro.textContent = "Notes are plain Markdown files in a folder you choose.";
-    inner.append(h, intro);
+    inner.append(h);
     list.append(choice("Open a folder…", "Ctrl+O", openFolder));
     if (session.notesHome && !session.recent.includes(session.notesHome))
       list.append(choice("Create a notes folder", session.notesHome, () => switchTo(null)));
     for (const dir of session.recent.slice(0, 5))
       list.append(choice(dir.split(/[\\/]/).pop() || dir, dir, () => switchTo(dir)));
     list.append(
-      choice("Write without a folder", "Scratchpad", () => {
+      choice("Write without a folder", "", () => {
         session.welcome = false;
         screen(null);
         label();
@@ -353,7 +353,7 @@ function screen(kind: "welcome" | "empty" | null, focus = true) {
   } else {
     const h = document.createElement("p");
     h.className = "lede";
-    h.textContent = sidebarEmpty() ? "This folder has no notes yet." : "No note open.";
+    h.textContent = sidebarEmpty() ? "No notes yet" : "No note open";
     inner.append(h);
     list.append(choice("New note", "Ctrl+N", newNote), choice("Find a note", "Ctrl+O", finder));
   }
@@ -614,8 +614,8 @@ function search() {
   const selected = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
   choose({
     title: "Search notes",
-    placeholder: "Search every note…",
-    empty: "Type to search the text of every note. Use \"quotes\" for exact phrases.",
+    placeholder: "Text to find",
+    empty: "Use \"quotes\" for an exact phrase",
     initial: selected.includes("\n") ? "" : selected,
     onError: fail,
     source: async (q) => {
@@ -673,8 +673,8 @@ function outline() {
   const headings = outlineOf();
   choose({
     title: "Outline",
-    placeholder: "Jump to a heading…",
-    empty: headings.length ? "No matching heading" : "This note has no headings yet",
+    placeholder: "Heading",
+    empty: headings.length ? "No matching heading" : "No headings",
     onError: fail,
     source: (q) =>
       ranked(headings, q, (h) => h.text).map((h) => ({
@@ -688,8 +688,8 @@ function finder() {
   if (!session.root) return folders();
   choose({
     title: "Open note",
-    placeholder: "Find or create a note…",
-    empty: "No notes yet. Type a name to create one.",
+    placeholder: "Note name",
+    empty: "Type a name to create a note",
     onError: fail,
     alternate: createNamed,
     source: async (q) => {
@@ -723,17 +723,17 @@ async function switchTo(folder: string | null) {
   if (await api.openWorkspace(folder, here)) location.reload();
 }
 async function openFolder() {
-  const folder = await chooseFolder({ directory: true, title: "Open a folder of notes" });
+  const folder = await chooseFolder({ directory: true, title: "Open a folder" });
   if (typeof folder === "string") await switchTo(folder);
 }
 function folders() {
   choose({
     title: "Open a folder",
-    placeholder: "Choose a workspace…",
+    placeholder: "Folder",
     onError: fail,
     source: (q) =>
       [
-        { label: "Open a folder…", detail: "Browse for any folder", run: openFolder },
+        { label: "Open a folder…", detail: "", run: openFolder },
         ...session.recent.map((dir) => ({
           label: dir.split(/[\\/]/).pop() || dir,
           detail: dir,
@@ -766,13 +766,13 @@ const shortcuts: Record<string, string> = {
 };
 Object.assign(actions, {
   "Settings: Open Preferences": preferences,
-  "Settings: Edit Raw config.json": raw,
-  "View: Toggle Dark / Light Mode": () =>
+  "Settings: Open config.json": raw,
+  "View: Toggle Dark Mode": () =>
     apply({ theme: ["True Dark", "Nordic Slate"].includes(p.theme) ? "Warm Paper" : "True Dark" }),
-  "View: Toggle Live Preview / Raw Source Mode": () => apply({ raw: !p.raw }),
+  "View: Toggle Raw Markdown": () => apply({ raw: !p.raw }),
   "View: Toggle Typewriter Scroll": () => apply({ typewriter: !p.typewriter }),
-  "View: Toggle Memory and CPU Monitor": () => apply({ monitor: !p.monitor }),
-  "Math: Toggle Live Keyword Auto-Expand": () => apply({ expand: !p.expand }),
+  "View: Toggle Memory and CPU Use": () => apply({ monitor: !p.monitor }),
+  "Math: Toggle Keyword Expansion": () => apply({ expand: !p.expand }),
   "Math: Symbol Dictionary": () => dictionary(),
   "Go: Outline": () => outline(),
   "View: Zoom In": () => zoom(p.size + 1),
@@ -780,16 +780,16 @@ Object.assign(actions, {
   "View: Reset Zoom": () => zoom(defaults.size),
   "File: Save": () => save(true),
   "File: Open Folder…": openFolder,
-  "File: Copy as Clean Markdown": () => navigator.clipboard.writeText(view.state.doc.toString()),
+  "File: Copy as Markdown": () => navigator.clipboard.writeText(view.state.doc.toString()),
   "File: Copy as HTML": async () => navigator.clipboard.writeText(await safeHTML()),
   "File: Export to PDF": async () => {
     document.querySelector("#print")!.innerHTML = await safeHTML();
     window.print();
   },
-  "File: Word & Character Count": () => {
+  "File: Word Count": () => {
     const t = view.state.doc.toString();
     message(
-      "Document count",
+      "Word count",
       (t.trim().match(/\S+/g)?.length ?? 0) + " words · " + [...t].length + " characters",
     );
   },
@@ -819,7 +819,7 @@ const recent: string[] = JSON.parse(localStorage.getItem("narra.recent") || "[]"
 function commands() {
   choose({
     title: "Command palette",
-    placeholder: "Find a command…",
+    placeholder: "Command",
     onError: fail,
     source: (q) => {
       const used = (name: string) => (recent.includes(name) ? 100 - recent.indexOf(name) : 0);
@@ -841,7 +841,7 @@ function commands() {
 function dictionary() {
   choose({
     title: "Symbol dictionary",
-    placeholder: "Find a symbol, category, or LaTeX…",
+    placeholder: "Name, category or LaTeX",
     onError: fail,
     source: (q) => {
       const query = q.toLowerCase();

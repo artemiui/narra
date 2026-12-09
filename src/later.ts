@@ -136,7 +136,7 @@ export class Later {
     const urls = links(text);
     if (!board) return;
     if (!urls.length) {
-      if (source === "button") this.host.notify("No link on the clipboard. Copy one, then try again.");
+      if (source === "button") this.host.notify("No link on the clipboard");
       return;
     }
     const fresh = urls.filter((u) => !board.items.some((i) => i.url === u && !i.done));
@@ -163,7 +163,7 @@ export class Later {
         label: b.name,
         run: () => this.update(api.laterMove(url, b.id)),
       }));
-      if (!items.length) items.push({ label: "No other boards yet", run: () => this.create() });
+      if (!items.length) items.push({ label: "New board", run: () => this.create() });
       const r = button.getBoundingClientRect();
       showMenu(r.left, r.bottom + 4, items, this.host.fail);
     }
@@ -221,7 +221,7 @@ export class Later {
     if (!this.boards.length && !edit) {
       const hint = document.createElement("p");
       hint.className = "side-empty";
-      hint.textContent = "No boards yet. Make one to collect links to read or watch later.";
+      hint.textContent = "Boards collect links to read or watch later";
       frag.append(hint);
     }
     this.el.replaceChildren(frag);
@@ -285,7 +285,7 @@ export class Later {
     const n = board.items.length;
     const ok = await this.host.confirm(
       `Delete the board “${board.name}”?`,
-      n ? `Its ${n} saved ${n === 1 ? "link is" : "links are"} deleted with it.` : "The board is empty.",
+      n ? `Its ${n} ${n === 1 ? "link goes" : "links go"} with it.` : "It is empty.",
       "Delete board",
     );
     if (!ok) return;

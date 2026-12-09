@@ -40,7 +40,7 @@ const labels: Record<Act, string> = {
   insert: "Insert into note",
   move: "Move to board",
   done: "Mark done",
-  undo: "Move back to queue",
+  undo: "Mark not done",
   remove: "Remove",
 };
 const svg = (d: string) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -129,13 +129,13 @@ export class BoardView {
     el.setAttribute("aria-label", "Board");
     el.innerHTML = `
       <div class="board-bar">
-        <button class="board-add" type="button" title="Save the link on your clipboard (Ctrl+V)">
+        <button class="board-add" type="button" title="Paste link (Ctrl+V)">
           ${svg("M8 3.5v9M3.5 8h9")}<span>Paste link</span>
         </button>
         <h1 class="board-name"></h1>
         <span class="board-count"></span>
       </div>
-      <p class="board-empty" hidden>Copy a link, then press <b>Paste link</b> or <kbd>Ctrl+V</kbd>.<br />Videos, reels and articles show up here as cards.</p>
+      <p class="board-empty" hidden>Copy a link, then press <kbd>Ctrl+V</kbd></p>
       <div class="pins" aria-label="Saved links"></div>
       <details class="board-done"><summary></summary><div class="pins"></div></details>`;
     this.name = el.querySelector(".board-name")!;
@@ -301,7 +301,14 @@ export class BoardView {
       img.draggable = false;
       img.loading = "lazy";
       img.decoding = "async";
-      img.onload = () => img.classList.add("in");
+      img.onload = () => {
+        // A landscape thumbnail of a portrait video has bars baked in; zoom to the 9:16 frame.
+        if (card.classList.contains("reel") && img.naturalWidth > img.naturalHeight) {
+          img.classList.add("boxed");
+          img.style.width = (img.naturalWidth / img.naturalHeight) * (16 / 9) * 100 + "%";
+        }
+        img.classList.add("in");
+      };
       img.src = convertFileSrc(p.image);
       thumb.append(img);
     } else {
