@@ -31,28 +31,41 @@ export type Chooser = {
 const dialog = document.querySelector("dialog")!;
 const panel = document.querySelector<HTMLElement>("#panel")!;
 
-function emphasize(text: string, marks?: number[]) {
+/** Command names start with a category like "View: "; it reads as quiet context. */
+const category = /^(File|View|Go|Math|Settings|Format|Edit|Insert): /;
+
+function emphasize(text: string, marks?: number[], dim = 0) {
   const span = document.createElement("span");
-  if (!marks?.length) {
+  if (!marks?.length && !dim) {
     span.textContent = text;
     return span;
   }
   const hit = new Set(marks);
   let run = "",
-    marked = false;
+    marked = false,
+    quiet = dim > 0;
   const flush = () => {
     if (!run) return;
+    let node: Node = document.createTextNode(run);
     if (marked) {
       const m = document.createElement("mark");
-      m.textContent = run;
-      span.append(m);
-    } else span.append(run);
+      m.append(node);
+      node = m;
+    }
+    if (quiet) {
+      const c = document.createElement("span");
+      c.className = "cat";
+      c.append(node);
+      node = c;
+    }
+    span.append(node);
     run = "";
   };
   for (let i = 0; i < text.length; i++) {
-    if (hit.has(i) !== marked) {
+    if (hit.has(i) !== marked || (i < dim) !== quiet) {
       flush();
-      marked = !marked;
+      marked = hit.has(i);
+      quiet = i < dim;
     }
     run += text[i];
   }
@@ -62,7 +75,12 @@ function emphasize(text: string, marks?: number[]) {
 
 export function choose(o: Chooser) {
   panel.innerHTML =
-    '<div class="cap"><h1 id="heading"></h1><kbd>Esc</kbd></div><input id="search" type="search" autocomplete="off" spellcheck="false"><div class="results" role="listbox" id="palette-options"></div>';
+    '<div class="palette"><div class="pal-cap"><h1 id="heading"></h1><kbd class="keycap">Esc</kbd></div><input id="search" type="search" autocomplete="off" spellcheck="false"><div class="results" role="listbox" id="palette-options"></div><div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd>Move</span><span><kbd>Enter</kbd>Choose</span></div></div>';
+  if (o.alternate) {
+    const create = document.createElement("span");
+    create.innerHTML = "<kbd>Shift</kbd><kbd>Enter</kbd>Create";
+    panel.querySelector(".pal-foot")!.append(create);
+  }
   panel.querySelector("h1")!.textContent = o.title;
   const input = panel.querySelector("input")!,
     list = panel.querySelector<HTMLElement>(".results")!;
@@ -102,7 +120,8 @@ export function choose(o: Chooser) {
         katex.render(row.glyph, glyph, { throwOnError: false });
         btn.append(glyph);
       }
-      const name = emphasize(row.label, row.marks);
+      const prefix = row.detail ? null : category.exec(row.label);
+      const name = emphasize(row.label, row.marks, prefix ? prefix[0].length : 0);
       name.className = "label";
       if (row.detail) {
         const small = emphasize(row.detail, row.detailMarks);
