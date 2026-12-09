@@ -1,19 +1,4 @@
-/* Sidebar mode switch, Later boards, and the board view. Uses the shared tokens from style.css only. */
-.side-tabs {
-  flex: none;
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  padding: 0 10px 6px;
-}
-.side-tabs .icon {
-  width: 30px;
-  height: 26px;
-}
-.side-tabs .icon[aria-selected="true"] {
-  color: var(--ink);
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-}
+/* Later boards, and the board view. Uses the shared tokens from style.css only. */
 .later {
   flex: 1;
   min-height: 0;

@@ -1,6 +1,7 @@
 import { api, split, trashName, type Tree } from "./api";
 import { showMenu, type MenuItem } from "./menu";
 import { Later, type LaterHost } from "./later";
+import "./rail.css";
 
 /** What the sidebar needs from the editor window. */
 export type Host = LaterHost & {
@@ -85,6 +86,7 @@ export class Sidebar {
   private store: ReturnType<typeof memory>;
   private later: Later;
   private tab: Tab = "notes";
+  private rail: HTMLElement;
 
   constructor(
     private el: HTMLElement,
@@ -102,10 +104,6 @@ export class Sidebar {
         <button class="icon" data-act="folder" aria-label="New folder" title="New folder"><svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/><path d="M8 7.2v3.6M6.2 9h3.6"/></svg></button>
         <button class="icon" data-act="board" aria-label="New board" title="New board" hidden><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
       </div>
-      <div class="side-tabs" role="tablist" aria-label="Sidebar">
-        <button class="icon" role="tab" data-tab="notes" aria-label="Notes" title="Notes"><svg viewBox="0 0 16 16"><path d="M4 2.5h5.5l3 3V13c0 .3-.2.5-.5.5H4c-.3 0-.5-.2-.5-.5V3c0-.3.2-.5.5-.5z"/><path d="M9.5 2.5v3h3M6 8.5h4M6 11h4"/></svg></button>
-        <button class="icon" role="tab" data-tab="later" aria-label="Later" title="Later"><svg viewBox="0 0 16 16"><path d="M4.5 2.5h7c.3 0 .5.2.5.5v10.5L8 11l-4 2.5V3c0-.3.2-.5.5-.5z"/></svg></button>
-      </div>
       <div id="tree" role="tree" aria-label="Notes"></div>
       <div class="later" role="tabpanel" aria-label="Later" hidden></div>
       <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>`;
@@ -114,8 +112,7 @@ export class Sidebar {
     this.label(name, root);
     this.list = el.querySelector("#tree")!;
     this.later = new Later(el.querySelector(".later")!, host);
-    for (const b of el.querySelectorAll<HTMLElement>("[data-tab]"))
-      b.onclick = () => this.show(b.dataset.tab as Tab, true);
+    this.rail = this.buildRail();
     this.show(saved.tab ?? "notes", false);
     el.querySelector<HTMLElement>("[data-act=note]")!.onclick = () => this.create("note", this.target());
     el.querySelector<HTMLElement>("[data-act=folder]")!.onclick = () => this.create("folder", this.target());
@@ -123,6 +120,38 @@ export class Sidebar {
     this.width(saved.width ?? 248);
     this.wire();
     this.toggle(saved.open ?? true, false);
+  }
+
+  /** The Discord-style icon rail left of the sidebar; it stays when the sidebar collapses. */
+  private buildRail() {
+    const rail = document.createElement("nav");
+    rail.className = "rail";
+    rail.setAttribute("data-tauri-drag-region", "");
+    rail.innerHTML = `
+      <div class="rail-items" role="tablist" aria-orientation="vertical" aria-label="Sidebar">
+        <button class="rail-item" role="tab" data-tab="notes" aria-label="Notes" data-tip="Notes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5l3 3V13c0 .3-.2.5-.5.5H4c-.3 0-.5-.2-.5-.5V3c0-.3.2-.5.5-.5z"/><path d="M9.5 2.5v3h3M6 8.5h4M6 11h4"/></svg></button>
+        <button class="rail-item" role="tab" data-tab="later" aria-label="Later" data-tip="Later"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5h7c.3 0 .5.2.5.5v10.5L8 11l-4 2.5V3c0-.3.2-.5.5-.5z"/></svg></button>
+      </div>`;
+    const items = [...rail.querySelectorAll<HTMLElement>("[data-tab]")];
+    for (const b of items) {
+      b.onclick = () => {
+        this.show(b.dataset.tab as Tab, true);
+        if (!this.visible) this.toggle(true);
+      };
+      b.onkeydown = (e) => {
+        const i = items.indexOf(b);
+        const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+        if (step) {
+          e.preventDefault();
+          items[(i + step + items.length) % items.length].focus();
+        } else if (e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          items[e.key === "Home" ? 0 : items.length - 1].focus();
+        }
+      };
+    }
+    this.el.before(rail);
+    return rail;
   }
 
   private label(name: string, root: string) {
@@ -175,8 +204,11 @@ export class Sidebar {
   /** Switches between the note tree and the Later queue. */
   show(tab: Tab, persist: boolean) {
     this.tab = tab;
-    for (const b of this.el.querySelectorAll<HTMLElement>("[data-tab]"))
-      b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    for (const b of this.rail.querySelectorAll<HTMLElement>("[data-tab]")) {
+      const on = b.dataset.tab === tab;
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
     this.list.hidden = tab !== "notes";
     this.el.querySelector<HTMLElement>(".later")!.hidden = tab !== "later";
     this.el
