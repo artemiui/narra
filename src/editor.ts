@@ -14,7 +14,7 @@ import {
   keymap,
   type DecorationSet,
 } from "@codemirror/view";
-import { syntaxTree } from "@codemirror/language";
+import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { isolateHistory } from "@codemirror/commands";
 import katex from "katex";
 import { expansion } from "./commands/mathAutoExpand";
@@ -390,3 +390,8 @@ export function engine(expand: () => boolean) {
   ];
 }
 export function equationRanges(state:EditorState){return state.field(equations)}
+/** Equations in a state without the editor's fields, parsing the whole document first. */
+export function equationsIn(state: EditorState) {
+  ensureSyntaxTree(state, state.doc.length, 2000);
+  return scan(state, 0, state.doc.length);
+}

@@ -93,28 +93,33 @@ class ImageWidget extends WidgetType {
     return other.src === this.src && other.alt === this.alt;
   }
   toDOM(view: EditorView) {
-    const wrap = document.createElement("span");
-    wrap.className = "cm-image";
-    const img = document.createElement("img");
-    img.alt = this.alt;
-    img.draggable = false;
-    img.onload = () => view.requestMeasure();
-    const broken = (why: string) => {
-      wrap.classList.add("cm-image-broken");
-      wrap.textContent = (this.alt ? this.alt + " · " : "") + why;
-      view.requestMeasure();
-    };
-    img.onerror = () => broken("image not found");
-    imageSource(this.src, this.host).then(
-      (url) => (img.src = url),
-      (e) => broken(e instanceof Error ? e.message : String(e)),
-    );
-    wrap.append(img);
-    return wrap;
+    return imageNode(this.src, this.alt, this.host, () => view.requestMeasure());
   }
   ignoreEvent() {
     return false; // a click places the cursor, revealing the Markdown to edit
   }
+}
+
+/** An image from a note, loaded through the cache or the asset protocol. */
+export function imageNode(src: string, alt: string, host: MediaHost, measure: () => void = () => {}) {
+  const wrap = document.createElement("span");
+  wrap.className = "cm-image";
+  const img = document.createElement("img");
+  img.alt = alt;
+  img.draggable = false;
+  img.onload = measure;
+  const broken = (why: string) => {
+    wrap.classList.add("cm-image-broken");
+    wrap.textContent = (alt ? alt + " · " : "") + why;
+    measure();
+  };
+  img.onerror = () => broken("image not found");
+  imageSource(src, host).then(
+    (url) => (img.src = url),
+    (e) => broken(e instanceof Error ? e.message : String(e)),
+  );
+  wrap.append(img);
+  return wrap;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string | null) {
@@ -124,7 +129,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
   return node;
 }
 
-function fillCard(card: HTMLElement, p: Preview, view: EditorView) {
+function fillCard(card: HTMLElement, p: Preview, measure: () => void) {
   card.className = "cm-embed " + (p.ok ? kindOf(p) : "plain");
   card.replaceChildren();
   const body = el("span", "cm-embed-body");
@@ -141,7 +146,7 @@ function fillCard(card: HTMLElement, p: Preview, view: EditorView) {
     const img = document.createElement("img");
     img.alt = "";
     img.draggable = false;
-    img.onload = () => view.requestMeasure();
+    img.onload = measure;
     img.src = convertFileSrc(p.image);
     thumb.append(img);
     if (kindOf(p) === "video") thumb.append(el("span", "cm-embed-play"));
@@ -149,7 +154,28 @@ function fillCard(card: HTMLElement, p: Preview, view: EditorView) {
   // Videos lead with a large thumbnail; pages keep a small one at the side.
   if (thumb && kindOf(p) === "video") card.append(thumb, body);
   else card.append(body, ...(thumb ? [thumb] : []));
-  view.requestMeasure();
+  measure();
+}
+
+/** A link-preview card for a URL on a line of its own; `extra` stays on top of it. */
+export function cardNode(url: string, host: MediaHost, measure: () => void = () => {}, extra?: HTMLElement) {
+  const card = el("span", "cm-embed loading");
+  card.setAttribute("role", "link");
+  card.title = url;
+  card.append(el("span", "cm-embed-body"));
+  card.querySelector(".cm-embed-body")!.append(el("span", "cm-embed-site", domain(url)), el("span", "cm-embed-url", url));
+  if (extra) card.append(extra);
+  card.onclick = () => host.openUrl(url);
+  let preview = previews.get(url);
+  if (!preview) previews.set(url, (preview = host.preview(url)));
+  preview.then(
+    (p) => {
+      fillCard(card, p, measure);
+      if (extra) card.append(extra);
+    },
+    () => card.classList.replace("loading", "plain"),
+  );
+  return card;
 }
 
 class EmbedWidget extends WidgetType {
@@ -163,11 +189,7 @@ class EmbedWidget extends WidgetType {
     return other.url === this.url;
   }
   toDOM(view: EditorView) {
-    const card = el("span", "cm-embed loading");
-    card.setAttribute("role", "link");
-    card.title = this.url;
-    card.append(el("span", "cm-embed-body"));
-    card.querySelector(".cm-embed-body")!.append(el("span", "cm-embed-site", domain(this.url)), el("span", "cm-embed-url", this.url));
+    let card: HTMLElement;
     const edit = el("button", "cm-embed-edit", "Edit");
     edit.type = "button";
     edit.title = "Edit link";
@@ -178,17 +200,7 @@ class EmbedWidget extends WidgetType {
       view.dispatch({ selection: { anchor: pos + this.url.length } });
       view.focus();
     };
-    card.append(edit);
-    card.onclick = () => this.host.openUrl(this.url);
-    let preview = previews.get(this.url);
-    if (!preview) previews.set(this.url, (preview = this.host.preview(this.url)));
-    preview.then(
-      (p) => {
-        fillCard(card, p, view);
-        card.append(edit);
-      },
-      () => card.classList.replace("loading", "plain"),
-    );
+    card = cardNode(this.url, this.host, () => view.requestMeasure(), edit);
     return card;
   }
   ignoreEvent() {

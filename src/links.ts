@@ -172,49 +172,54 @@ class BacklinksWidget extends WidgetType {
     return JSON.stringify(other.list) === JSON.stringify(this.list);
   }
   toDOM() {
-    const section = document.createElement("section");
-    section.className = "backlinks";
-    section.setAttribute("aria-label", "Linked from");
-    const h = document.createElement("h2");
-    h.textContent = `Linked from ${this.list.length} ${this.list.length === 1 ? "note" : "notes"}`;
-    section.append(h);
-    for (const b of this.list) {
-      const { folder, name } = split(b.path);
-      const button = document.createElement("button");
-      button.type = "button";
-      const title = document.createElement("span");
-      title.className = "from";
-      title.textContent = name;
-      if (folder) {
-        const where = document.createElement("small");
-        where.textContent = folder;
-        title.append(where);
-      }
-      if (b.count > 1) {
-        const count = document.createElement("small");
-        count.textContent = `${b.count} mentions`;
-        title.append(count);
-      }
-      const context = document.createElement("span");
-      context.className = "context";
-      let last = 0;
-      for (const [a, z] of b.ranges) {
-        context.append(b.context.slice(last, a));
-        const m = document.createElement("mark");
-        m.textContent = b.context.slice(a, z);
-        context.append(m);
-        last = z;
-      }
-      context.append(b.context.slice(last));
-      button.append(title, context);
-      button.onclick = () => this.host.open(b.path, b.line);
-      section.append(button);
-    }
-    return section;
+    return backlinksSection(this.list, this.host);
   }
   ignoreEvent() {
     return true;
   }
+}
+
+/** "Linked from N notes": each linking note with the line that mentions this one. */
+export function backlinksSection(list: Backlink[], host: LinkHost) {
+  const section = document.createElement("section");
+  section.className = "backlinks";
+  section.setAttribute("aria-label", "Linked from");
+  const h = document.createElement("h2");
+  h.textContent = `Linked from ${list.length} ${list.length === 1 ? "note" : "notes"}`;
+  section.append(h);
+  for (const b of list) {
+    const { folder, name } = split(b.path);
+    const button = document.createElement("button");
+    button.type = "button";
+    const title = document.createElement("span");
+    title.className = "from";
+    title.textContent = name;
+    if (folder) {
+      const where = document.createElement("small");
+      where.textContent = folder;
+      title.append(where);
+    }
+    if (b.count > 1) {
+      const count = document.createElement("small");
+      count.textContent = `${b.count} mentions`;
+      title.append(count);
+    }
+    const context = document.createElement("span");
+    context.className = "context";
+    let last = 0;
+    for (const [a, z] of b.ranges) {
+      context.append(b.context.slice(last, a));
+      const m = document.createElement("mark");
+      m.textContent = b.context.slice(a, z);
+      context.append(m);
+      last = z;
+    }
+    context.append(b.context.slice(last));
+    button.append(title, context);
+    button.onclick = () => host.open(b.path, b.line);
+    section.append(button);
+  }
+  return section;
 }
 
 function backlinksField(host: LinkHost) {
