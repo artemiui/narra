@@ -92,28 +92,106 @@ fn canonical(p: &Path) -> Result<PathBuf> {
     }
 }
 
-// Recently opened workspaces, most recent first, persisted in ~/.narra/state.json.
+/// A folder the user has opened as a workspace.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+struct Known {
+    path: PathBuf,
+    name: String,
+    /// Unix milliseconds; 0 for entries carried over from the old `recent` list.
+    #[serde(default)]
+    last_opened: u64,
+}
+const MAX_KNOWN: usize = 30;
+fn folder_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+// Known workspaces, most recent first, persisted in ~/.narra/state.json.
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
-    #[serde(default)]
+    /// The old most-recent-first list of paths; read once and folded into `workspaces`.
+    #[serde(default, skip_serializing)]
     recent: Vec<PathBuf>,
+    #[serde(default)]
+    workspaces: Vec<Known>,
     /// Unix seconds of the last update check, so automatic checks run at most once a day.
     #[serde(default)]
     update_checked: u64,
+}
+impl Saved {
+    /// Folds the old `recent` paths into `workspaces`, keeping their order after dated ones.
+    fn migrate(mut self) -> Self {
+        for p in std::mem::take(&mut self.recent) {
+            if !self.workspaces.iter().any(|k| k.path == p) {
+                self.workspaces.push(Known {
+                    name: folder_name(&p),
+                    path: p,
+                    last_opened: 0,
+                });
+            }
+        }
+        self.workspaces
+            .sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+        self
+    }
+    fn touch(&mut self, root: &Path, at: u64) {
+        match self.workspaces.iter_mut().find(|k| k.path == root) {
+            Some(k) => k.last_opened = at,
+            None => self.workspaces.push(Known {
+                path: root.to_path_buf(),
+                name: folder_name(root),
+                last_opened: at,
+            }),
+        }
+        self.workspaces
+            .sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+        self.workspaces.truncate(MAX_KNOWN);
+    }
+    fn forget(&mut self, root: &Path) {
+        self.workspaces.retain(|k| k.path != root);
+    }
 }
 fn saved() -> Saved {
     home()
         .ok()
         .and_then(|h| fs::read(h.join("state.json")).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
         .unwrap_or_default()
+        .migrate()
 }
 fn remember(root: &Path) -> Result<()> {
     let mut state = saved();
-    state.recent.retain(|p| p != root && p.is_dir());
-    state.recent.insert(0, root.to_path_buf());
-    state.recent.truncate(8);
+    state.touch(root, now_ms());
     store(&state)
+}
+/// What the webview shows for a known workspace.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Space {
+    path: PathBuf,
+    name: String,
+    last_opened: u64,
+    /// False when the folder is missing, such as an unplugged drive.
+    available: bool,
+}
+fn spaces() -> Vec<Space> {
+    saved()
+        .workspaces
+        .into_iter()
+        .map(|k| Space {
+            available: k.path.is_dir(),
+            path: k.path,
+            name: k.name,
+            last_opened: k.last_opened,
+        })
+        .collect()
 }
 fn update_checked() -> u64 {
     saved().update_checked
@@ -259,8 +337,8 @@ fn open(app: &AppHandle, req: Request) -> Result<()> {
         return open_workspace_window(app, dir);
     }
     if path.is_none() && req.text.is_empty() && req.port.is_none() {
-        if let Some(last) = saved().recent.into_iter().find(|p| p.is_dir()) {
-            return open_workspace_window(app, &last);
+        if let Some(last) = saved().workspaces.into_iter().find(|k| k.path.is_dir()) {
+            return open_workspace_window(app, &last.path);
         }
         spawn(
             app,
@@ -386,24 +464,55 @@ struct Session {
     root: Option<PathBuf>,
     name: Option<String>,
     welcome: bool,
-    recent: Vec<PathBuf>,
+    workspaces: Vec<Space>,
     notes_home: Option<PathBuf>,
+}
+fn session_of(doc: &Doc) -> Session {
+    let root = doc.workspace.as_ref().map(|w| w.root.clone());
+    Session {
+        name: root.as_deref().map(folder_name),
+        root,
+        welcome: doc.welcome,
+        workspaces: spaces(),
+        notes_home: dirs::home_dir().map(|h| h.join("Notes")),
+    }
 }
 #[tauri::command]
 fn session(window: WebviewWindow, docs: State<Docs>) -> Result<Session> {
     let map = docs.lock().unwrap();
-    let doc = map.get(window.label()).ok_or("Window closed")?;
-    let root = doc.workspace.as_ref().map(|w| w.root.clone());
-    Ok(Session {
-        name: root
-            .as_ref()
-            .and_then(|r| r.file_name())
-            .map(|n| n.to_string_lossy().into_owned()),
-        root,
-        welcome: doc.welcome,
-        recent: saved().recent.into_iter().filter(|p| p.is_dir()).collect(),
-        notes_home: dirs::home_dir().map(|h| h.join("Notes")),
-    })
+    Ok(session_of(map.get(window.label()).ok_or("Window closed")?))
+}
+/// Known workspaces, most recent first, for the switcher.
+#[tauri::command]
+async fn workspaces() -> Result<Vec<Space>> {
+    Ok(spaces())
+}
+/// Drops a folder from the known list. The folder and its notes stay on disk.
+#[tauri::command]
+async fn forget_workspace(path: PathBuf) -> Result<Vec<Space>> {
+    let mut state = saved();
+    state.forget(&path);
+    store(&state)?;
+    Ok(spaces())
+}
+/// Creates `name` inside `parent` for a new workspace and returns its path.
+#[tauri::command]
+async fn create_workspace(parent: PathBuf, name: String) -> Result<PathBuf> {
+    let name = name.trim();
+    if name.contains('/') {
+        return Err("Names can't contain “/”".into());
+    }
+    workspace::check_segment(name)?;
+    let parent = canonical(&parent)?;
+    if !parent.is_dir() {
+        return Err(format!("{} is not a folder", parent.display()));
+    }
+    let dir = parent.join(name);
+    if dir.exists() {
+        return Err(format!("“{name}” already exists there"));
+    }
+    fs::create_dir(&dir).map_err(err)?;
+    canonical(&dir)
 }
 #[tauri::command]
 async fn tree(window: WebviewWindow, docs: State<'_, Docs>) -> Result<Tree> {
@@ -568,52 +677,73 @@ This folder is your workspace. Every note is a plain Markdown file you can open 
 
 Notes save themselves as you type. Delete this one whenever you like.
 ";
-/// Opens a folder as a workspace. With `here`, an empty welcome window becomes the
-/// workspace instead of opening another window; the return value says whether it did.
+/// ~/Notes, created with a welcome note the first time.
+fn notes_home() -> Result<PathBuf> {
+    let dir = dirs::home_dir()
+        .ok_or("Home directory unavailable")?
+        .join("Notes");
+    let fresh = !dir.exists();
+    fs::create_dir_all(&dir).map_err(err)?;
+    if fresh {
+        atomic(&dir.join("Welcome to Narra.md"), WELCOME_NOTE)?;
+    }
+    Ok(dir)
+}
+fn folder(path: Option<PathBuf>) -> Result<PathBuf> {
+    let root = canonical(&match path {
+        Some(p) => p,
+        None => notes_home()?,
+    })?;
+    if !root.is_dir() {
+        return Err(format!("{} is missing or not a folder", root.display()));
+    }
+    Ok(root)
+}
+/// Opens a folder (`None`: ~/Notes) as a workspace in its own window, or focuses the
+/// window that already has it.
 #[tauri::command]
-async fn open_workspace(
+async fn open_workspace(window: WebviewWindow, path: Option<PathBuf>) -> Result<()> {
+    open_workspace_window(window.app_handle(), &folder(path)?)
+}
+/// Swaps this window's workspace for another folder (`None`: ~/Notes) in place. The
+/// webview saves its note first. Returns the new session, or `None` when another window
+/// already has that folder and was focused instead.
+#[tauri::command]
+async fn switch_workspace(
     window: WebviewWindow,
     docs: State<'_, Docs>,
     path: Option<PathBuf>,
-    here: bool,
-) -> Result<bool> {
+) -> Result<Option<Session>> {
     let app = window.app_handle();
-    let root = match path {
-        Some(p) => p,
-        None => {
-            let dir = dirs::home_dir()
-                .ok_or("Home directory unavailable")?
-                .join("Notes");
-            let fresh = !dir.exists();
-            fs::create_dir_all(&dir).map_err(err)?;
-            if fresh {
-                atomic(&dir.join("Welcome to Narra.md"), WELCOME_NOTE)?;
-            }
-            dir
-        }
-    };
-    let root = canonical(&root)?;
-    if !root.is_dir() {
-        return Err(format!("{} is not a folder", root.display()));
-    }
+    let root = folder(path)?;
     let label = window.label().to_owned();
-    let convert = here && workspace_window(app, &root).is_none() && {
+    if let Some(other) = workspace_window(app, &root) {
+        if other != label {
+            focus(app, &other)?;
+            return Ok(None);
+        }
+    }
+    {
         let map = docs.lock().unwrap();
-        map.get(&label)
-            .is_some_and(|d| d.workspace.is_none() && d.buffer.path.is_none())
-    };
-    if !convert {
-        open_workspace_window(app, &root)?;
-        return Ok(false);
+        let doc = map.get(&label).ok_or("Window closed")?;
+        if doc.workspace.is_none() && doc.buffer.path.is_some() {
+            return Err("This window edits a single file; open the folder in a new window".into());
+        }
     }
     let _ = remember(&root);
+    // Indexing the new folder happens here, off the main thread, before the swap.
     let (ws, tree_watcher) = attach(app, &label, root)?;
     let mut map = docs.lock().unwrap();
     let doc = map.get_mut(&label).ok_or("Window closed")?;
     doc.workspace = Some(ws);
     doc.tree_watcher = Some(tree_watcher);
+    doc.watchers = None;
     doc.welcome = false;
-    Ok(true)
+    doc.buffer = Buffer {
+        version: doc.buffer.version + 1,
+        ..Default::default()
+    };
+    Ok(Some(session_of(doc)))
 }
 #[tauri::command]
 fn save(
@@ -983,6 +1113,10 @@ fn run() -> Result<()> {
                 trash_entry,
                 reveal_entry,
                 open_workspace,
+                switch_workspace,
+                workspaces,
+                forget_workspace,
+                create_workspace,
                 save,
                 list_system_fonts,
                 config,
@@ -1133,5 +1267,53 @@ mod tests {
             ),
             "../../attachments/a.png"
         );
+    }
+
+    #[test]
+    fn known_workspaces_migrate_and_order() {
+        let old = r#"{"recent": ["C:/a", "C:/b"], "update_checked": 7}"#;
+        let mut state = serde_json::from_str::<Saved>(old).unwrap().migrate();
+        let paths = |s: &Saved| {
+            s.workspaces
+                .iter()
+                .map(|k| k.path.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            paths(&state),
+            [PathBuf::from("C:/a"), PathBuf::from("C:/b")]
+        );
+        assert_eq!(state.workspaces[1].name, "b");
+        assert_eq!(state.update_checked, 7);
+        // The old list is folded in once, never written back.
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(!json.contains("recent"));
+        let again = serde_json::from_str::<Saved>(&json).unwrap().migrate();
+        assert_eq!(paths(&again), paths(&state));
+
+        state.touch(Path::new("C:/b"), 10);
+        state.touch(Path::new("C:/c"), 20);
+        assert_eq!(
+            paths(&state),
+            [
+                PathBuf::from("C:/c"),
+                PathBuf::from("C:/b"),
+                PathBuf::from("C:/a")
+            ]
+        );
+        assert_eq!(state.workspaces[0].last_opened, 20);
+        state.touch(Path::new("C:/b"), 30);
+        assert_eq!(state.workspaces.len(), 3);
+        assert_eq!(state.workspaces[0].path, PathBuf::from("C:/b"));
+        state.forget(Path::new("C:/c"));
+        assert_eq!(
+            paths(&state),
+            [PathBuf::from("C:/b"), PathBuf::from("C:/a")]
+        );
+        for i in 0..40 {
+            state.touch(&PathBuf::from(format!("C:/n{i}")), 100 + i);
+        }
+        assert_eq!(state.workspaces.len(), MAX_KNOWN);
+        assert_eq!(state.workspaces[0].path, PathBuf::from("C:/n39"));
     }
 }

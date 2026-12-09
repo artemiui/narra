@@ -261,7 +261,7 @@ fn terms(query: &str) -> Vec<String> {
     out
 }
 
-fn check_segment(s: &str) -> Result<()> {
+pub fn check_segment(s: &str) -> Result<()> {
     if s.trim().is_empty() {
         return Err("Names can't be empty".into());
     }
