@@ -883,7 +883,7 @@ async function spacesPalette() {
     source: (q) => [
       ...ranked(list, q, (w) => w.name + " " + w.path).map((w) => ({
         label: w.name,
-        detail: w.path,
+        detail: elide(w.path, 72),
         mono: true,
         hint: w.path === session.root ? "Current" : w.available ? undefined : "Unavailable",
         run: spaceRun(w),
