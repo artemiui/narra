@@ -575,6 +575,7 @@ export class Stream {
     const TYPE = "application/x-narra-cell";
     let dragged: string | null = null;
     let slot = -1;
+    let frame = 0;
     this.list.addEventListener("dragstart", (e) => {
       const g = (e.target as Element).closest?.(".grip");
       const n = g?.closest<HTMLElement>(".cell");
@@ -584,9 +585,11 @@ export class Stream {
       e.dataTransfer.setData(TYPE, dragged);
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setDragImage(n, 16, 16);
-      requestAnimationFrame(() => n.classList.add("dragging"));
+      // Dim the cell after the browser has taken its drag image.
+      frame = requestAnimationFrame(() => n.classList.add("dragging"));
     });
     const end = () => {
+      cancelAnimationFrame(frame);
       this.dropLine.hidden = true;
       if (dragged) this.nodes.get(dragged)?.classList.remove("dragging");
       dragged = null;

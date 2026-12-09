@@ -163,7 +163,7 @@ main > .cm-editor {
 }
 /* A workspace shows its notes as a stream of cells instead of one document. */
 .workspace main > .cm-editor {
-  display: none;
+  display: none !important;
 }
 .cm-editor.cm-focused {
   outline: 0;
@@ -1589,6 +1589,10 @@ dialog:has(.palette) {
   align-items: center;
   gap: 14px;
   pointer-events: auto;
+}
+/* Clear of the composer */
+.workspace #toast {
+  bottom: 88px;
 }
 #toast button {
   padding: 0;
