@@ -145,13 +145,17 @@ export class BoardView {
     el.setAttribute("aria-label", "Board");
     el.innerHTML = `
       <div class="board-bar">
+        <h1 class="board-name"></h1>
+        <span class="board-count"></span>
         <button class="board-add" type="button" title="Paste link or image (Ctrl+V)">
           ${svg("M8 3.5v9M3.5 8h9")}<span>Paste</span>
         </button>
-        <h1 class="board-name"></h1>
-        <span class="board-count"></span>
       </div>
-      <p class="board-empty" hidden>Copy a link or an image, then press <kbd>Ctrl+V</kbd></p>
+      <div class="board-empty" hidden>
+        <span class="board-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11a1 1 0 0 1 1 1v16l-6.5-4.2-6.5 4.2v-16a1 1 0 0 1 1-1z"/></svg></span>
+        <p class="board-empty-title">Nothing saved yet</p>
+        <p>Copy a link or an image, then press <kbd>Ctrl+V</kbd></p>
+      </div>
       <div class="pins" aria-label="Saved items"></div>
       <details class="board-done"><summary></summary><div class="pins"></div></details>
       <dialog class="lightbox" aria-label="Image"><img alt="" /></dialog>`;

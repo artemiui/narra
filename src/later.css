@@ -2,7 +2,8 @@
 .side-tabs {
   flex: none;
   display: flex;
-  gap: 2px;
+  justify-content: center;
+  gap: 4px;
   padding: 0 10px 6px;
 }
 .side-tabs .icon {
@@ -70,9 +71,12 @@ body:not(.boarding) #board,
   flex: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   height: 30px;
-  padding: 0 12px 0 9px;
+  margin-left: auto;
+  padding: 0 12px 0 10px;
+  line-height: 1;
   border-radius: 8px;
   background: color-mix(in srgb, var(--ink) 9%, transparent);
   color: var(--ink);
@@ -88,9 +92,15 @@ body:not(.boarding) #board,
 .board-add:active {
   transform: scale(0.97);
 }
+.board-add span {
+  display: block;
+  line-height: 1;
+}
 .board-add svg {
-  width: 14px;
-  height: 14px;
+  display: block;
+  flex: none;
+  width: 12px;
+  height: 12px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.6;
@@ -115,12 +125,47 @@ body:not(.boarding) #board,
   font-variant-numeric: tabular-nums;
 }
 .board-empty {
-  margin: 16vh auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 18vh auto 0;
   max-width: 340px;
   text-align: center;
   color: var(--muted);
   font-size: 13.5px;
-  line-height: 1.7;
+  line-height: 1.6;
+}
+.board-empty[hidden] {
+  display: none;
+}
+.board-empty p {
+  margin: 0;
+}
+.board-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink);
+}
+.board-empty-icon svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+.board-empty-title {
+  margin-bottom: 4px !important;
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 600;
 }
 .board-empty kbd {
   padding: 1px 5px;
