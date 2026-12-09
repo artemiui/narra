@@ -2,19 +2,19 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 export const themes: Record<string, string[]> = {
   "Warm Paper": ["#FAF8F5", "#24211D", "#9E9589"],
   "Pure Light": ["#FFFFFF", "#18181B", "#A1A1AA"],
-  "True Dark": ["#09090B", "#E4E4E7", "#52525B"],
+  "True Dark": ["#0E0E10", "#E6E6E8", "#7C7C84"],
   "Nordic Slate": ["#11161D", "#DCE4EE", "#5C6B7E"],
 };
 export const defaults = {
-  theme: "Warm Paper",
+  theme: "True Dark",
   body: "Georgia",
   mono: "Consolas",
   size: 19,
   height: 1.35,
   width: 740,
   scale: 1,
-  bg: "#faf8f5",
-  ink: "#24211d",
+  bg: "#0e0e10",
+  ink: "#e6e6e8",
   accent: "#806d49",
   caret: "Bar",
   blink: "Smooth",
@@ -61,6 +61,7 @@ export function appearance(p: Pref) {
     math: p.scale + "em",
   }))
     root.style.setProperty("--" + key, val);
+  root.style.colorScheme = parseInt(colors[0].slice(1, 3), 16) > 128 ? "light" : "dark";
   root.dataset.caret = p.caret;
   root.dataset.blink = p.blink;
   root.classList.toggle("typewriter", p.typewriter);

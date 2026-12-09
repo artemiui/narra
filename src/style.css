@@ -11,15 +11,6 @@
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-/* Light palette, kept available: add class="light" to <html>. */
-:root.light {
-  color-scheme: light;
-  --paper: #faf8f5;
-  --ink: #24211d;
-  --muted: #9e9589;
-  --accent: #3f73b0;
-  --edge: color-mix(in srgb, var(--ink) 14%, transparent);
-}
 * {
   box-sizing: border-box;
 }
