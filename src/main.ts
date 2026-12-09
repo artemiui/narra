@@ -281,6 +281,20 @@ const focusEditor = () => {
   if (!blank.hidden) blank.querySelector<HTMLElement>("button")?.focus();
   else view.focus();
 };
+/** Puts a URL on a line of its own at the cursor, where it shows as a link card. */
+function insertLine(url: string) {
+  if (!blank.hidden) return toast("Open a note to insert the link", true);
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const blankLine = !line.text.trim();
+  const insert = blankLine ? url : "\n" + url;
+  const from = blankLine ? line.from : line.to;
+  view.dispatch({
+    changes: { from, to: line.to, insert },
+    selection: { anchor: from + insert.length },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
 /** Shows the welcome screen, the "no note open" screen, or the editor (null). */
 function screen(kind: "welcome" | "empty" | null, focus = true) {
   document.querySelector("main")!.hidden = kind !== null;
@@ -890,6 +904,8 @@ async function start() {
       focusEditor,
       toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
       notify: (text) => toast(text),
+      previews: () => p.previews,
+      insert: insertLine,
     });
     sideToggle.hidden = false;
     sideToggle.onclick = () => sidebar!.toggle();
