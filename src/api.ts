@@ -22,6 +22,7 @@ export type Session = {
 };
 type Changed = { rel: string; tree: Tree; updated: number };
 export type Usage = { memory: number; cpu: number; webviewMemory: number; webviewCpu: number; helpers: number };
+export type LaterItem = { url: string; added: number; done: boolean };
 export type Found = { path: string; line: number; text: string; ranges: [number, number][] };
 
 export const api = {
@@ -43,6 +44,10 @@ export const api = {
   linkPreview: (url: string) => invoke<Preview>("link_preview", { url }),
   cachedImage: (url: string) => invoke<string>("cached_image", { url }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
+  laterList: () => invoke<LaterItem[]>("later_list"),
+  laterAdd: (url: string) => invoke<LaterItem[]>("later_add", { url }),
+  laterSetDone: (url: string, done: boolean) => invoke<LaterItem[]>("later_set_done", { url, done }),
+  laterRemove: (url: string) => invoke<LaterItem[]>("later_remove", { url }),
   usage: () => invoke<Usage>("usage"),
   /** Sends the image's bytes as the raw request body; the name travels in a header. */
   saveAttachment: async (file: File) =>

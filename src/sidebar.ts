@@ -1,8 +1,9 @@
 import { api, split, trashName, type Tree } from "./api";
 import { showMenu, type MenuItem } from "./menu";
+import { Later, type LaterHost } from "./later";
 
 /** What the sidebar needs from the editor window. */
-export type Host = {
+export type Host = LaterHost & {
   open(rel: string): Promise<void>;
   current(): string | null;
   /** Saves pending edits before the file system changes underneath them. */
@@ -18,7 +19,8 @@ export type Host = {
 
 type Entry = { name: string; path: string; dir: boolean; kids: Entry[] };
 type Edit = { kind: "rename" | "note" | "folder"; path: string; folder: string };
-type Memory = { open?: boolean; width?: number; expanded?: string[]; last?: string };
+type Tab = "notes" | "later";
+type Memory = { open?: boolean; width?: number; expanded?: string[]; last?: string; tab?: Tab };
 
 /** Per-workspace UI state kept in the webview's local storage. */
 export function memory(root: string) {
@@ -79,6 +81,8 @@ export class Sidebar {
   private hover = 0;
   private list: HTMLElement;
   private store: ReturnType<typeof memory>;
+  private later: Later;
+  private tab: Tab = "notes";
 
   constructor(
     private el: HTMLElement,
@@ -95,11 +99,20 @@ export class Sidebar {
         <button class="icon" data-act="note" aria-label="New note" title="New note (Ctrl+N)"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
         <button class="icon" data-act="folder" aria-label="New folder" title="New folder"><svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/><path d="M8 7.2v3.6M6.2 9h3.6"/></svg></button>
       </div>
+      <div class="side-tabs" role="tablist" aria-label="Sidebar">
+        <button role="tab" data-tab="notes">Notes</button>
+        <button role="tab" data-tab="later">Later</button>
+      </div>
       <div id="tree" role="tree" aria-label="Notes"></div>
+      <div class="later" role="tabpanel" aria-label="Later" hidden></div>
       <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>`;
     el.querySelector("strong")!.textContent = name;
     el.querySelector<HTMLElement>("strong")!.title = root;
     this.list = el.querySelector("#tree")!;
+    this.later = new Later(el.querySelector(".later")!, host);
+    for (const b of el.querySelectorAll<HTMLElement>("[data-tab]"))
+      b.onclick = () => this.show(b.dataset.tab as Tab, true);
+    this.show(saved.tab ?? "notes", false);
     el.querySelector<HTMLElement>("[data-act=note]")!.onclick = () => this.create("note", this.target());
     el.querySelector<HTMLElement>("[data-act=folder]")!.onclick = () => this.create("folder", this.target());
     this.width(saved.width ?? 248);
@@ -135,8 +148,21 @@ export class Sidebar {
     this.host.toggled(open);
   }
 
+  /** Switches between the note tree and the Later queue. */
+  show(tab: Tab, persist: boolean) {
+    this.tab = tab;
+    for (const b of this.el.querySelectorAll<HTMLElement>("[data-tab]"))
+      b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    this.list.hidden = tab !== "notes";
+    this.el.querySelector<HTMLElement>(".later")!.hidden = tab !== "later";
+    this.el.querySelectorAll<HTMLElement>(".side-head .icon").forEach((b) => (b.hidden = tab !== "notes"));
+    if (tab === "later") this.later.show();
+    if (persist) this.store.set({ tab });
+  }
+
   focus() {
     if (!this.visible) this.toggle(true);
+    if (this.tab === "later") return this.later.focus();
     const row =
       this.row(this.focused) ??
       this.list.querySelector<HTMLElement>('[aria-selected="true"]') ??
@@ -154,6 +180,7 @@ export class Sidebar {
       this.transient = true;
       this.toggle(true, false);
     }
+    if (this.tab !== "notes") this.show("notes", true);
     if (folder) this.expanded.add(folder);
     for (let f = parentOf(folder); f; f = parentOf(f)) this.expanded.add(f);
     this.editing = { kind, path: "", folder };
@@ -165,6 +192,7 @@ export class Sidebar {
       this.transient = true;
       this.toggle(true, false);
     }
+    if (this.tab !== "notes") this.show("notes", true);
     for (let f = parentOf(path); f; f = parentOf(f)) this.expanded.add(f);
     this.editing = { kind: "rename", path, folder: parentOf(path) };
     this.render();
