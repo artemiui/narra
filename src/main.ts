@@ -22,6 +22,7 @@ import { links, linkPreview, refreshLinks, setBacklinks, resolver, type LinkHost
 import { syntaxTree } from "@codemirror/language";
 import { media, mediaPreview, type MediaHost } from "./media";
 import markSvg from "../brand/narra-mark-animated.svg?raw";
+import sleepSvg from "../brand/narra-sleep.svg?raw";
 import { updates, checkForUpdates } from "./updates";
 import { Stream } from "./stream";
 import { configureComposer } from "./composer";
@@ -446,6 +447,13 @@ function screen(kind: "welcome" | "empty" | null, focus = true) {
     const h = document.createElement("p");
     h.className = "lede";
     h.textContent = sidebarEmpty() ? "No notes yet" : "No note open";
+    if (sidebarEmpty()) {
+      const art = document.createElement("span");
+      art.className = "logo-art sleeping";
+      art.setAttribute("aria-hidden", "true");
+      art.innerHTML = sleepSvg;
+      inner.append(art);
+    }
     inner.append(h);
     list.append(choice("New note", "Ctrl+N", newNote), choice("Find a note", "Ctrl+O", finder));
   }

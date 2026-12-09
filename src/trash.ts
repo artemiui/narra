@@ -4,6 +4,7 @@
 import { api, split, type Restored, type TrashItem } from "./api";
 import { ago } from "./stream";
 import "./notebook.css";
+import logo from "../brand/narra-flat.svg?raw";
 
 export type TrashHost = {
   confirm(heading: string, detail: string, action: string): Promise<boolean>;
@@ -26,7 +27,6 @@ const kinds: Record<TrashItem["kind"], { label: string; icon: string }> = {
   folder: { label: "Folder", icon: svg("M2.5 4.5c0-.6.4-1 1-1h3l1.5 1.5h4.5c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1h-9c-.6 0-1-.4-1-1z") },
   cell: { label: "Cell", icon: svg("M3.5 3h9c.6 0 1 .4 1 1v8c0 .6-.4 1-1 1h-9c-.6 0-1-.4-1-1V4c0-.6.4-1 1-1zM5.5 6.5h5M5.5 9.5h3") },
 };
-const bigIcon = svg("M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.9 12.2c.1.9.8 1.6 1.7 1.6h5.8c.9 0 1.6-.7 1.7-1.6l.9-12.2M10 10.5v6M14 10.5v6", 24);
 
 function bytes(n: number) {
   if (n < 1024) return `${n} B`;
@@ -68,7 +68,7 @@ export class TrashView {
         <p class="trash-lede">Deleted notes, boards, folders and cells stay here until you delete them for good.</p>
         <div class="trash-list" role="list" aria-label="Deleted items"></div>
         <div class="trash-empty" hidden>
-          <span class="trash-empty-icon">${bigIcon}</span>
+          <span class="trash-empty-icon logo-art" aria-hidden="true">${logo}</span>
           <p class="trash-empty-title">Trash is empty</p>
           <p>Notes, boards and cells you delete wait here until you restore them or delete them for good.</p>
         </div>

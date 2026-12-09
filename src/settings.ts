@@ -63,6 +63,8 @@ export function appearance(p: Pref) {
   }))
     root.style.setProperty("--" + key, val);
   root.style.colorScheme = parseInt(colors[0].slice(1, 3), 16) > 128 ? "light" : "dark";
+  // Lets the dark logo artwork invert on light themes.
+  root.dataset.scheme = root.style.colorScheme;
   root.dataset.caret = p.caret;
   root.dataset.blink = p.blink;
   root.classList.toggle("typewriter", p.typewriter);

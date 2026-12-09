@@ -1712,3 +1712,21 @@ body:not(.workspace) #channel {
   margin-bottom: 16px;
   padding-inline-start: var(--gutter);
 }
+
+/* Logo artwork (a dark tile with a light seed) for empty states; inverted on light themes. */
+.logo-art svg {
+  display: block;
+}
+:root[data-scheme="light"] .logo-art svg {
+  filter: invert(1);
+}
+.logo-art.sleeping svg {
+  width: 88px;
+  height: 88px;
+  margin: 0 0 18px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo-art svg * {
+    animation: none !important;
+  }
+}

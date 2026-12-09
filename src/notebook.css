@@ -717,25 +717,13 @@ body.trashing header {
   margin: 0;
 }
 .trash-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  margin-bottom: 16px;
-  border: 1px solid var(--edge);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
-  color: var(--ink);
+  display: block;
+  margin-bottom: 18px;
 }
 .trash-empty-icon svg {
-  width: 26px;
-  height: 26px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.85;
+  display: block;
+  width: 72px;
+  height: 72px;
 }
 .trash-empty-title {
   margin-bottom: 4px !important;
