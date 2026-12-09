@@ -17,7 +17,7 @@ Hidden files and folders (names starting with a dot), `node_modules` and anythin
 
 In a workspace, a note reads like a notebook: a column of short notes, called cells, each in its own panel and numbered [1], [2]… in the margin, in the order they sit in the file. Cells have no titles. Write headings in them if you like; Ctrl+Shift+O lists the headings of every cell.
 
-- **Write** in the box at the bottom and press Enter to add a cell at the end. Shift+Enter starts a new line, and inside a fenced code block Enter does too.
+- **Write** in the box at the bottom. Enter starts a new line; Ctrl+Enter or the arrow button adds the cell at the end. **+** attaches an image or embeds a link, and **/** lists every block you can insert.
 - **Add between cells** by pointing at the gap between two cells and clicking Add cell, or focus a cell and press A (above) or B (below). A new cell left empty disappears.
 - **Edit** a cell by clicking it, or press Up in the empty box to edit the last one. Escape or clicking elsewhere saves. Emptying a cell moves it to the Trash, with Undo in the notice that follows.
 - **Reorder** by dragging the grip that appears beside a cell's number, with the arrows in its toolbar, or by focusing it and pressing Alt+Up or Alt+Down.

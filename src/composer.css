@@ -23,7 +23,8 @@
   font: var(--cell-size) / var(--leading) var(--body);
 }
 #composer .cm-content {
-  padding: 12px 14px 4px;
+  min-height: calc(3lh + 18px);
+  padding: 14px 16px 4px;
 }
 #composer .cm-placeholder {
   color: var(--muted);
@@ -58,12 +59,6 @@
   flex: 1;
   min-width: 0;
   gap: 2px;
-  opacity: 0;
-  transition: opacity 120ms ease-out;
-}
-.composer-box:hover .composer-tools,
-.composer-box:focus-within .composer-tools {
-  opacity: 1;
 }
 .composer-tools button,
 .composer-send {

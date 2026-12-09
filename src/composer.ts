@@ -5,9 +5,10 @@ import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { insertNewlineAndIndent } from "@codemirror/commands";
 import { insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
 import { completionStatus, startCompletion } from "@codemirror/autocomplete";
-import { equationRanges, insertTemplate } from "./editor";
+import { insertTemplate } from "./editor";
 import { insertImages, isWebUrl, type MediaHost } from "./media";
 import { choose } from "./palette";
+import { closeMenu, menuOpenFrom, showMenu } from "./menu";
 import "./composer.css";
 
 export type ComposerHost = {
@@ -46,10 +47,6 @@ function inFence(state: EditorState, pos: number) {
   }
   return fence !== null;
 }
-const inDisplayMath = (state: EditorState, pos: number) =>
-  equationRanges(state).some((r) => r.display && pos >= r.from + 2 && pos <= r.to - 2);
-/** Lines whose Enter continues the structure instead of sending: lists, quotes, tables. */
-const STRUCTURE = /^\s*([-*+] |\d+[.)] |>|\|)/;
 /** A leading Markdown block marker, which the list and heading tools replace. */
 const MARKER = /^(\s*)(#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )?/;
 
@@ -176,6 +173,7 @@ const icon = {
   symbol: svg("M5.5 13l1-10M10.5 13l1-10M3 6h11M2.5 10h11"),
   note: svg("M4 2.5h5.5L12.5 5.5v8H4zM9.5 2.5v3h3M6.5 8.5h3.5M6.5 11h2"),
   send: svg("M8 13V3.5M4 7.5l4-4 4 4"),
+  plus: svg("M8 3.5v9M3.5 8h9"),
 };
 
 // ── Slash menu ────────────────────────────────────────────────────────
@@ -370,7 +368,7 @@ export class Composer {
     this.count = document.createElement("span");
     this.count.className = "composer-count";
     this.count.setAttribute("aria-hidden", "true");
-    this.sendButton = this.button(icon.send, "Send", "Enter", () => this.send());
+    this.sendButton = this.button(icon.send, "Add cell", "Ctrl+Enter", () => this.send());
     this.sendButton.className = "composer-send";
     this.file = document.createElement("input");
     this.file.type = "file";
@@ -390,27 +388,28 @@ export class Composer {
     this.box.prepend(this.view.dom);
     this.slash = new SlashMenu(this.view);
     const v = () => this.view;
-    const buttons: [string, string, string | undefined, () => unknown][] = [
-      [icon.bold, "Bold", "Ctrl+B", () => insertTemplate(v(), "**@**")],
-      [icon.italic, "Italic", "Ctrl+I", () => insertTemplate(v(), "*@*")],
-      [icon.heading, "Heading", undefined, () => cycleHeading(v())],
-      [icon.list, "Bulleted list", "-", () => bulleted(v())],
-      [icon.check, "Checklist", "- [ ]", () => checklist(v())],
-      [icon.code, "Code block", "```", () => block(v(), "```\n@\n```")],
-      [icon.math, "Math block", "$$", () => block(v(), "$$\n@\n$$")],
-      [icon.link, "Link", "Ctrl+K", () => link(v())],
-      [icon.image, "Image", "Paste or drop", () => this.pickImage()],
-    ];
-    for (const [svgIcon, label, keys, run] of buttons)
-      bar.append(
-        this.button(svgIcon, label, keys, () => {
-          run();
-          this.view.focus();
-        }),
+    // Three controls: attach, commands, send. Formatting stays on the keyboard and in "/".
+    const plus = this.button(icon.plus, "Attach", undefined, () => {
+      if (menuOpenFrom(plus)) return closeMenu();
+      const r = plus.getBoundingClientRect();
+      showMenu(
+        r.left,
+        r.top - 4,
+        [
+          { label: "Image…", keys: "Paste or drop", run: () => this.pickImage() },
+          { label: "Embed link…", run: () => embedPrompt(v()) },
+        ],
+        (e) => tools?.media.fail(e),
+        { anchor: plus, className: "composer-attach" },
       );
+      // Open upward, clear of the composer, like the slash menu.
+      const m = document.querySelector<HTMLElement>(".menu.composer-attach");
+      if (m) m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + "px";
+    });
+    plus.classList.add("plus");
     const slash = this.button("<span>/</span>", "Commands", "/", () => this.openSlash());
     slash.classList.add("slash");
-    bar.append(slash);
+    bar.append(plus, slash);
     // Files dropped on the box but outside the text land at the end.
     this.box.addEventListener("dragover", (e) => {
       if (!e.dataTransfer?.types.includes("Files")) return;
@@ -458,12 +457,7 @@ export class Composer {
         return true;
       }
       if (completionStatus(v.state) === "active") return false;
-      const { head } = v.state.selection.main;
-      if (inFence(v.state, head) || inDisplayMath(v.state, head)) return insertNewlineAndIndent(v);
-      if (STRUCTURE.test(v.state.doc.lineAt(head).text))
-        return insertNewlineContinueMarkup(v) || insertNewlineAndIndent(v);
-      this.send();
-      return true;
+      return insertNewlineContinueMarkup(v) || insertNewlineAndIndent(v);
     };
     const menu = (run: () => void) => () => {
       if (!this.slash.open) return false;
