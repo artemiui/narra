@@ -1035,7 +1035,7 @@ Object.assign(actions, {
   "Settings: Open Preferences": preferences,
   "Settings: Open config.json": raw,
   "View: Toggle Dark Mode": () =>
-    apply({ theme: ["True Dark", "Nordic Slate"].includes(p.theme) ? "Warm Paper" : "True Dark" }),
+    apply({ theme: document.documentElement.dataset.scheme === "dark" ? "Warm Paper" : "True Dark" }),
   "View: Toggle Raw Markdown": () => apply({ raw: !p.raw }),
   "View: Toggle Typewriter Scroll": () => apply({ typewriter: !p.typewriter }),
   "View: Toggle Memory and CPU Use": () => apply({ monitor: !p.monitor }),
