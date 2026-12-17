@@ -527,6 +527,10 @@
   position: relative;
   flex: none;
 }
+/* Drawn on a 24-unit grid: the same line weight as the 16-unit icons beside it. */
+.side-foot .gear svg {
+  stroke-width: 2;
+}
 .side-foot .gear.dot::after {
   content: "";
   position: absolute;
