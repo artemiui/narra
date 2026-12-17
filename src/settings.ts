@@ -116,6 +116,7 @@ function backdrop(name: string) {
   if (!name) {
     root.classList.remove("pictured");
     root.style.removeProperty("--picture");
+    root.style.removeProperty("--frost");
     return;
   }
   (backgroundsDir ??= invoke<string>("backgrounds"))
@@ -124,11 +125,32 @@ function backdrop(name: string) {
       const src = convertFileSrc(dir + (dir.includes("\\") ? "\\" : "/") + name);
       root.style.setProperty("--picture", `url(${JSON.stringify(src)})`);
       root.classList.add("pictured");
+      root.style.removeProperty("--frost");
+      frost(src, name);
     })
     .catch((e) => {
       backgroundsDir = null;
       console.error(e);
     });
+}
+
+/** A small blurred copy of the picture. Cells sit under a mask that stops backdrop-filter,
+ *  so they paint this behind their tint instead, fixed to the window like the page. */
+function frost(src: string, name: string) {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    if (shownBackground !== name) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = Math.max(1, Math.round((320 * img.height) / img.width));
+    const paint = canvas.getContext("2d")!;
+    paint.filter = "blur(6px) saturate(150%)";
+    // Overdrawn so the blur has no transparent rim.
+    paint.drawImage(img, -16, -16, canvas.width + 32, canvas.height + 32);
+    document.documentElement.style.setProperty("--frost", `url(${canvas.toDataURL("image/jpeg", 0.85)})`);
+  };
+  img.src = src;
 }
 
 /** System font names, fetched once per session. */

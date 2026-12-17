@@ -1,20 +1,23 @@
 /* Glass over a background image. With a picture set (the root's `pictured` class), every
    surface lets it through: floating ones (dialogs, menus, tooltips, the toast) are frosted
    glass, and the panels on the page (cells, pins, Trash items, inputs, code) a translucent
-   tint. The cells sit under #cells' mask, which isolates the backdrop, so a blur there would
-   cost frames and show nothing. Without a picture none of this applies. */
+   tint. The cells sit under #cells' mask, which isolates the backdrop, so backdrop-filter
+   shows nothing there: they paint a pre-blurred copy of the picture (--frost, settings.ts).
+   Without a picture none of this applies. */
 
 :root.pictured {
   /* Tint for panels on the page; floating surfaces use --glass with the blur. */
   --pane: color-mix(in srgb, var(--paper) 58%, transparent);
   --pane-deep: color-mix(in srgb, var(--paper) 70%, transparent);
   --glass-strong: color-mix(in srgb, var(--raised) 76%, transparent);
+  /* Theme greys vanish over a picture. !important beats the theme's inline value. */
+  --muted: color-mix(in srgb, var(--ink) 68%, var(--paper)) !important;
 }
 /* Light glass over a white dim read as flat white: thinner fills, a crisper edge and more
    saturation, so the picture shows while the dark ink keeps its contrast. */
 :root.pictured[data-scheme="light"] {
   --glass: color-mix(in srgb, var(--raised) 44%, transparent);
-  --glass-strong: color-mix(in srgb, var(--raised) 64%, transparent);
+  --glass-strong: color-mix(in srgb, var(--raised) 84%, transparent);
   --glass-edge: color-mix(in srgb, var(--paper) 55%, transparent);
   --blur: blur(30px) saturate(175%);
   --pane: color-mix(in srgb, var(--paper) 46%, transparent);
@@ -31,6 +34,25 @@
   box-shadow: inset 0 0 0 1px var(--glass-edge);
 }
 
+/* A light dialog needs less shadow behind it, or its glass turns grey. */
+:root.pictured[data-scheme="light"] dialog:not(.lightbox)::backdrop {
+  background: rgb(0 0 0 / 0.16);
+}
+
+/* The title bar is a strip of the same glass. */
+:root.pictured header {
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  color: var(--ink);
+}
+
+/* Cells and Trash items: the frosted picture under their tint. */
+:root.pictured .cell > .panel {
+  background:
+    linear-gradient(180deg, var(--cell-top), var(--cell-end)),
+    var(--frost, none) center / cover fixed;
+}
+
 /* Panels on the page: a tint, no blur. */
 :root.pictured :is(.adder span, .cell-info, .info-stats div, .body pre, .cm-embed, .cm-embed-edit, .board-bar, .pin, .pin-thumb) {
   background: var(--pane);
@@ -39,11 +61,15 @@
   background: color-mix(in srgb, var(--accent) 12%, var(--pane-deep));
 }
 :root.pictured .trash-item {
-  background: var(--pane);
+  background:
+    linear-gradient(var(--pane), var(--pane)),
+    var(--frost, none) center / cover fixed;
   box-shadow: inset 0 0 0 1px var(--glass-edge);
 }
 :root.pictured .trash-item:hover {
-  background: var(--pane-deep);
+  background:
+    linear-gradient(var(--pane-deep), var(--pane-deep)),
+    var(--frost, none) center / cover fixed;
 }
 :root.pictured :is(.range input[type="number"], .row.editing input, .new-space input.text) {
   background: var(--pane-deep);
