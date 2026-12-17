@@ -150,7 +150,8 @@ export class Sidebar {
     const gear = el.querySelector<HTMLButtonElement>(".gear")!;
     gear.onclick = () => host.preferences();
     // Background checks have no other sign once the title-bar notice is gone.
-    const stop = onUpdate(({ found }) => {
+    let stop: (() => void) | undefined;
+    stop = onUpdate(({ found }) => {
       if (!gear.isConnected && stop) return stop();
       gear.classList.toggle("dot", !!found);
       const label = found ? (found.ready ? "Preferences, update ready" : "Preferences, update available") : "Preferences";
