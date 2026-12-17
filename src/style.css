@@ -889,6 +889,15 @@ input.switch:checked::before {
   gap: 12px;
   padding: 12px;
 }
+.swatch-group {
+  grid-column: 1 / -1;
+  margin: 4px 0 -4px;
+  font: 500 11px/1 var(--body);
+  color: var(--soft);
+}
+.swatch-group ~ .swatch-group {
+  margin-top: 8px;
+}
 .swatch {
   display: flex;
   flex-direction: column;

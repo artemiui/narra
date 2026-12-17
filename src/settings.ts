@@ -1,11 +1,32 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
+/** [paper, ink, muted, accent?]; accent falls back to the app's blue. */
 export const themes: Record<string, string[]> = {
   "Warm Paper": ["#FAF8F5", "#24211D", "#9E9589"],
   "Pure Light": ["#FFFFFF", "#18181B", "#A1A1AA"],
   "True Dark": ["#0E0E10", "#E6E6E8", "#7C7C84"],
   "Nordic Slate": ["#11161D", "#DCE4EE", "#5C6B7E"],
+  // Palettes as published by each project.
+  "Catppuccin Latte": ["#eff1f5", "#4c4f69", "#8c8fa1", "#8839ef"],
+  "Catppuccin Frappé": ["#303446", "#c6d0f5", "#838ba7", "#ca9ee6"],
+  "Catppuccin Macchiato": ["#24273a", "#cad3f5", "#8087a2", "#c6a0f6"],
+  "Catppuccin Mocha": ["#1e1e2e", "#cdd6f4", "#7f849c", "#cba6f7"],
+  "Dracula": ["#282A36", "#F8F8F2", "#6272A4", "#BD93F9"],
+  "Nord": ["#2e3440", "#d8dee9", "#616E88", "#88c0d0"],
+  "Gruvbox Dark": ["#282828", "#ebdbb2", "#928374", "#fabd2f"],
+  "Gruvbox Light": ["#fbf1c7", "#3c3836", "#928374", "#b57614"],
+  "Solarized Light": ["#fdf6e3", "#657b83", "#93a1a1", "#268bd2"],
+  "Solarized Dark": ["#002b36", "#839496", "#586e75", "#268bd2"],
+  "Tokyo Night": ["#1a1b26", "#c0caf5", "#565f89", "#7aa2f7"],
+  "Tokyo Night Day": ["#e1e2e7", "#3760bf", "#848cb5", "#2e7de9"],
+  "Rosé Pine": ["#191724", "#e0def4", "#6e6a86", "#c4a7e7"],
+  "Rosé Pine Dawn": ["#faf4ed", "#464261", "#9893a5", "#907aa9"],
+  "One Dark": ["#282C34", "#ABB2BF", "#5C6370", "#61AFEF"],
+  "Everforest Dark": ["#2d353b", "#d3c6aa", "#859289", "#a7c080"],
+  "Kanagawa": ["#1F1F28", "#DCD7BA", "#727169", "#7E9CD8"],
 };
+/** Light papers have a bright red channel; everything else reads as dark. */
+export const isLight = (paper: string) => parseInt(paper.slice(1, 3), 16) > 128;
 export const defaults = {
   theme: "True Dark",
   body: "Inter",
@@ -59,6 +80,7 @@ export function appearance(p: Pref) {
     paper: colors[0],
     ink: colors[1],
     muted: colors[2],
+    accent: colors[3] ?? "#5b8def",
     body: JSON.stringify(p.body) + ", Inter, system-ui, sans-serif",
     mono: JSON.stringify(p.mono) + ", monospace",
     size: p.size + "px",
@@ -67,7 +89,7 @@ export function appearance(p: Pref) {
     math: p.scale + "em",
   }))
     root.style.setProperty("--" + key, val);
-  const light = parseInt(colors[0].slice(1, 3), 16) > 128;
+  const light = isLight(colors[0]);
   root.style.colorScheme = light ? "light" : "dark";
   // Lets the dark logo artwork invert on light themes.
   root.dataset.scheme = root.style.colorScheme;
@@ -271,7 +293,18 @@ export function settings(
     page.append(aa, lines);
     return page;
   };
-  for (const name of [...Object.keys(themes), "Custom"]) {
+  // Light themes, then dark, each under a heading; Custom last.
+  const names = Object.keys(themes);
+  const order = [
+    "Light", ...names.filter((n) => isLight(themes[n][0])),
+    "Dark", ...names.filter((n) => !isLight(themes[n][0])),
+    "Custom",
+  ];
+  for (const name of order) {
+    if (name === "Light" || name === "Dark") {
+      swatches.append(el("h4", "swatch-group", name));
+      continue;
+    }
     const opt = el("label", "swatch");
     const radio = el("input");
     radio.type = "radio";
