@@ -26,6 +26,7 @@ import sleepSvg from "../brand/narra-sleep.svg?raw";
 import { updates, checkForUpdates } from "./updates";
 import { Stream } from "./stream";
 import { configureComposer } from "./composer";
+import "./glass.css";
 
 const dialog = document.querySelector("dialog")!,
   panel = document.querySelector<HTMLElement>("#panel")!,

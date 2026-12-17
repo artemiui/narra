@@ -1,0 +1,65 @@
+/* Glass over a background image. With a picture set (the root's `pictured` class), every
+   surface lets it through: floating ones (dialogs, menus, tooltips, the toast) are frosted
+   glass, and the panels on the page (cells, pins, Trash items, inputs, code) a translucent
+   tint. The cells sit under #cells' mask, which isolates the backdrop, so a blur there would
+   cost frames and show nothing. Without a picture none of this applies. */
+
+:root.pictured {
+  /* Tint for panels on the page; floating surfaces use --glass with the blur. */
+  --pane: color-mix(in srgb, var(--paper) 58%, transparent);
+  --pane-deep: color-mix(in srgb, var(--paper) 70%, transparent);
+  --glass-strong: color-mix(in srgb, var(--raised) 76%, transparent);
+}
+/* Light glass over a white dim read as flat white: thinner fills, a crisper edge and more
+   saturation, so the picture shows while the dark ink keeps its contrast. */
+:root.pictured[data-scheme="light"] {
+  --glass: color-mix(in srgb, var(--raised) 44%, transparent);
+  --glass-strong: color-mix(in srgb, var(--raised) 64%, transparent);
+  --glass-edge: color-mix(in srgb, var(--paper) 55%, transparent);
+  --blur: blur(30px) saturate(175%);
+  --pane: color-mix(in srgb, var(--paper) 46%, transparent);
+  --pane-deep: color-mix(in srgb, var(--paper) 60%, transparent);
+}
+
+/* The notebook's own tokens, so cells, their toolbars and the info panel follow. */
+:root.pictured #channel {
+  --cell-top: color-mix(in srgb, var(--ink) 4%, var(--pane));
+  --cell-end: color-mix(in srgb, var(--ink) 2%, var(--pane));
+  --tools: color-mix(in srgb, var(--ink) 6%, var(--pane-deep));
+}
+:root.pictured .cell > .panel {
+  box-shadow: inset 0 0 0 1px var(--glass-edge);
+}
+
+/* Panels on the page: a tint, no blur. */
+:root.pictured :is(.adder span, .cell-info, .info-stats div, .body pre, .cm-embed, .cm-embed-edit, .board-bar, .pin, .pin-thumb) {
+  background: var(--pane);
+}
+:root.pictured .adder:hover span {
+  background: color-mix(in srgb, var(--accent) 12%, var(--pane-deep));
+}
+:root.pictured .trash-item {
+  background: var(--pane);
+  box-shadow: inset 0 0 0 1px var(--glass-edge);
+}
+:root.pictured .trash-item:hover {
+  background: var(--pane-deep);
+}
+:root.pictured :is(.range input[type="number"], .row.editing input, .new-space input.text) {
+  background: var(--pane-deep);
+}
+
+/* Floating surfaces: frosted glass. Each is fixed itself or in the top layer, so making it
+   a containing block traps nothing. */
+:root.pictured :is(dialog, .menu, .cm-tooltip.cm-tooltip-autocomplete, .pin-actions) {
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur);
+  border-color: var(--glass-edge);
+}
+:root.pictured .acts {
+  background: var(--tools);
+}
+:root.pictured #toast {
+  background: color-mix(in srgb, var(--ink) 78%, transparent);
+  backdrop-filter: var(--blur);
+}
