@@ -1201,6 +1201,7 @@ function mountWorkspace() {
     toggled: (open) => sideToggle.setAttribute("aria-pressed", String(open)),
     notify: (text, undo, label) => toast(text, false, undo, label),
     trash: showTrash,
+    preferences,
     openCell,
     previews: () => p.previews,
     insert: insertLine,
