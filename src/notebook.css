@@ -503,6 +503,9 @@
 
 /* ── The sidebar's Trash row, pinned at the bottom ── */
 .side-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
   padding: 6px 8px 8px;
   border-top: 1px solid var(--edge);
@@ -511,13 +514,29 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 28px;
   padding: 0 8px;
   border-radius: 6px;
   color: color-mix(in srgb, var(--ink) 82%, var(--paper));
   text-align: left;
   transition: background-color 120ms var(--ease);
+}
+.side-foot .gear {
+  position: relative;
+  flex: none;
+}
+.side-foot .gear.dot::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--paper);
 }
 .trash-row:hover {
   background: color-mix(in srgb, var(--ink) 5%, transparent);

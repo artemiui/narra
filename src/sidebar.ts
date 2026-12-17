@@ -5,6 +5,9 @@ import { api, isBoard, split, type Restored, type TrashItem, type Tree } from ".
 import { showMenu, closeMenu, menuOpenFrom, type MenuItem } from "./menu";
 import { Later, type LaterHost } from "./later";
 import { TrashView, trashIcon } from "./trash";
+import { onUpdate } from "./updates";
+
+const gearIcon = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/><circle cx="8" cy="8" r="4.4"/></svg>`;
 
 /** What the sidebar needs from the editor window. */
 export type Host = Omit<LaterHost, "boards" | "newBoard"> & {
@@ -23,6 +26,8 @@ export type Host = Omit<LaterHost, "boards" | "newBoard"> & {
   fail(e: unknown): void;
   focusEditor(): void;
   toggled(open: boolean): void;
+  /** Opens Preferences. */
+  preferences(): void;
   /** Opens the workspace menu under the header's name. */
   spaces(anchor: HTMLElement): void;
 };
@@ -124,6 +129,7 @@ export class Sidebar {
         <button class="trash-row" type="button" aria-pressed="false" title="Deleted items, kept until you empty the Trash">
           <span class="glyph">${trashIcon}</span><span class="name">Trash</span><span class="count"></span>
         </button>
+        <button class="icon gear" data-act="prefs" type="button" aria-label="Preferences" title="Preferences (Ctrl+,)">${gearIcon}</button>
       </div>
       <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>`;
     const space = el.querySelector<HTMLButtonElement>(".space")!;
@@ -141,6 +147,17 @@ export class Sidebar {
     });
     this.trashRow = el.querySelector(".trash-row")!;
     this.trashRow.onclick = () => this.openTrash();
+    const gear = el.querySelector<HTMLButtonElement>(".gear")!;
+    gear.onclick = () => host.preferences();
+    // Background checks have no other sign once the title-bar notice is gone.
+    let stop: (() => void) | undefined;
+    stop = onUpdate(({ found }) => {
+      if (!gear.isConnected && stop) return stop();
+      gear.classList.toggle("dot", !!found);
+      const label = found ? (found.ready ? "Preferences, update ready" : "Preferences, update available") : "Preferences";
+      gear.setAttribute("aria-label", label);
+      gear.title = `${label} (Ctrl+,)`;
+    });
     this.trash = new TrashView({
       confirm: host.confirm,
       fail: host.fail,
