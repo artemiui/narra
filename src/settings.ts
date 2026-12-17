@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
+import { updateRow } from "./updates";
 export const themes: Record<string, string[]> = {
   "Warm Paper": ["#FAF8F5", "#24211D", "#9E9589"],
   "Pure Light": ["#FFFFFF", "#18181B", "#A1A1AA"],
@@ -385,6 +386,10 @@ export function settings(
   section("System");
   toggle("monitor", "Memory and CPU use", "Shown in the title bar");
   toggle("updates", "Check for updates automatically", "Once a day, in the background");
+  if (isTauri()) {
+    const { r } = row("Updates", " ");
+    updateRow(r, r.querySelector("small")!);
+  }
 
   mark(sections[0][1]);
   // Highlight the section in view; reads layout only on scroll, once per frame.
