@@ -46,15 +46,25 @@
   color: var(--ink);
 }
 
-/* Cells and Trash items: the frosted picture under their tint. */
-:root.pictured .cell > .panel {
+/* Cells, and what floats over other content inside them or a board: the frosted picture under
+   their tint, which hides what is behind. */
+:root.pictured :is(.cell > .panel, .cell-info, .board-bar) {
   background:
-    linear-gradient(180deg, var(--cell-top), var(--cell-end)),
+    linear-gradient(180deg, var(--cell-top, var(--pane-deep)), var(--cell-end, var(--pane-deep))),
     var(--frost, none) center / cover fixed;
 }
 
+:root.pictured .cell-info {
+  --cell-top: color-mix(in srgb, var(--paper) 82%, transparent);
+  --cell-end: color-mix(in srgb, var(--paper) 82%, transparent);
+}
+:root.pictured .board-bar {
+  --cell-top: var(--pane);
+  --cell-end: var(--pane);
+}
+
 /* Panels on the page: a tint, no blur. */
-:root.pictured :is(.adder span, .cell-info, .info-stats div, .body pre, .cm-embed, .cm-embed-edit, .board-bar, .pin, .pin-thumb) {
+:root.pictured :is(.adder span, .info-stats div, .body pre, .cm-embed, .cm-embed-edit, .pin, .pin-thumb) {
   background: var(--pane);
 }
 :root.pictured .adder:hover span {
