@@ -67,7 +67,8 @@ pub struct Monitor {
 impl Monitor {
     pub fn new() -> Self {
         Self {
-            system: System::new().ok(),
+            // Defer sysinfo allocation until the in-app monitor is actually polled.
+            system: None,
             tree: Vec::new(),
             scanned: None,
             cpus: std::thread::available_parallelism().map_or(1, |n| n.get()) as f32,
@@ -76,6 +77,9 @@ impl Monitor {
 
     /// Takes a sample. CPU use is measured since the previous sample, so the first reads 0.
     pub fn sample(&mut self) -> Option<Usage> {
+        if self.system.is_none() {
+            self.system = System::new().ok();
+        }
         let system = self.system.as_mut()?;
         let me = Pid::from_u32(std::process::id());
         let kind = ProcessRefreshKind::nothing().with_memory().with_cpu();

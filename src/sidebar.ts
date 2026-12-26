@@ -217,6 +217,10 @@ export class Sidebar {
       tree.notes.some(inside) || tree.boards.some(inside)
         ? tree
         : { ...tree, dirs: tree.dirs.filter((d) => d !== "attachments" && !inside(d)) };
+    // Avoid rendering thousands of hidden tree DOM nodes when opening a large workspace for the first time.
+    if (this.store.get().collapsed === undefined && shown.notes.length + shown.boards.length > 200) {
+      this.collapsed = new Set(shown.dirs);
+    }
     this.nodes = build(shown);
     // A board deleted or moved outside the app closes.
     const board = this.later.current;
