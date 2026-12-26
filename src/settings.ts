@@ -301,63 +301,138 @@ export function settings(
   }
 
   section("Appearance");
-  // Themes are previews you click, not names in a list.
+  // Themes live in Light / Dark / Custom tabs with spacious 3-column preview cards.
+  const themeBlock = el("div", "theme-picker");
+  const themeHead = el("div", "theme-head");
+  const themeSummary = el("div", "theme-summary");
+  const themeTitle = el("span", "theme-title", "Theme");
+  const activeName = el("span", "theme-active-name", p.theme);
+  const activeDots = el("span", "theme-active-dots");
+  themeSummary.append(themeTitle, activeDots, activeName);
+
+  const tabs = el("div", "seg theme-tabs");
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "Theme filter");
+
+  const themeNames = Object.keys(themes);
+  const lightThemes = themeNames.filter((n) => isLight(themes[n][0]));
+  const darkThemes = themeNames.filter((n) => !isLight(themes[n][0]));
+  type ThemeTab = "Light" | "Dark" | "Custom";
+  const tabOf = (name: string): ThemeTab =>
+    name === "Custom" ? "Custom" : themes[name] && isLight(themes[name][0]) ? "Light" : "Dark";
+  let currentTab: ThemeTab = tabOf(p.theme);
+
   const swatches = el("div", "swatches");
   swatches.setAttribute("role", "radiogroup");
   swatches.setAttribute("aria-label", "Theme");
-  const custom = el("div", "custom");
+  const custom = el("div", "custom-panel");
+
+  const swatchColors = (name: string) =>
+    themes[name] ?? [p.bg, p.ink, p.accent, "#5b8def"];
+  const renderDots = (target: HTMLElement, colors: string[]) => {
+    target.replaceChildren();
+    for (const c of [colors[0], colors[1], colors[2], colors[3] ?? "#5b8def"]) {
+      const dot = el("i");
+      dot.style.background = c;
+      target.append(dot);
+    }
+  };
   const preview = (colors: string[]) => {
     const page = el("span", "page");
     page.style.background = colors[0];
     page.style.color = colors[1];
-    const aa = el("b", "", "Aa");
-    const lines = el("i");
-    lines.style.background = colors[2];
-    page.append(aa, lines);
+    const top = el("span", "page-top");
+    top.append(el("b", "", "Aa"));
+    const accentDot = el("em");
+    accentDot.style.background = colors[3] ?? "#5b8def";
+    top.append(accentDot);
+    const lines = el("span", "page-lines");
+    const l1 = el("i");
+    l1.style.background = colors[2];
+    const l2 = el("i");
+    l2.style.background = colors[2];
+    lines.append(l1, l2);
+    page.append(top, lines);
     return page;
   };
-  // Light themes, then dark, each under a heading; Custom last.
-  const names = Object.keys(themes);
-  const order = [
-    "Light", ...names.filter((n) => isLight(themes[n][0])),
-    "Dark", ...names.filter((n) => !isLight(themes[n][0])),
-    "Custom",
-  ];
-  for (const name of order) {
-    if (name === "Light" || name === "Dark") {
-      swatches.append(el("h4", "swatch-group", name));
-      continue;
+  const updateSummary = (name: string) => {
+    activeName.textContent = name;
+    renderDots(activeDots, swatchColors(name));
+  };
+
+  const cards: { el: HTMLElement; tab: ThemeTab; radio: HTMLInputElement; name: string }[] = [];
+  for (const [tab, list] of [["Light", lightThemes], ["Dark", darkThemes]] as const) {
+    for (const name of list) {
+      const opt = el("label", "swatch");
+      opt.title = name;
+      const radio = el("input");
+      radio.type = "radio";
+      radio.name = "pref-theme";
+      radio.value = name;
+      radio.checked = p.theme === name;
+      radio.onchange = () => {
+        apply({ theme: name });
+        updateSummary(name);
+      };
+      const c = swatchColors(name);
+      const meta = el("span", "swatch-meta");
+      const label = el("span", "swatch-name", name);
+      meta.append(label);
+      opt.append(radio, preview(c), meta);
+      swatches.append(opt);
+      cards.push({ el: opt, tab, radio, name });
     }
-    const opt = el("label", "swatch");
-    const radio = el("input");
-    radio.type = "radio";
-    radio.name = "pref-theme";
-    radio.value = name;
-    radio.checked = p.theme === name;
-    radio.onchange = () => {
-      apply({ theme: name });
-      custom.hidden = name !== "Custom";
-    };
-    opt.append(radio, preview(themes[name] ?? [p.bg, p.ink, p.accent]), el("span", "", name));
-    swatches.append(opt);
   }
-  group!.append(swatches, custom);
-  custom.hidden = p.theme !== "Custom";
+
+  // Custom theme editor with live preview card and hex readouts.
+  const customPreview = preview([p.bg, p.ink, p.accent, "#5b8def"]);
+  customPreview.classList.add("custom-preview");
+  const customFields = el("div", "custom-fields");
   for (const [k, label] of [["bg", "Background"], ["ink", "Text"], ["accent", "Muted text"]] as const) {
-    const pick = el("label");
+    const pick = el("label", "custom-field");
     const input = el("input");
     input.type = "color";
     input.value = p[k];
+    const text = el("span", "custom-label", label);
+    const hex = el("code", "custom-hex", p[k].toLowerCase());
     input.oninput = () => {
-      apply({ [k]: input.value });
-      const page = swatches.lastElementChild!.querySelector<HTMLElement>(".page")!;
-      if (k === "bg") page.style.background = input.value;
-      else if (k === "ink") page.style.color = input.value;
-      else page.querySelector("i")!.style.background = input.value;
+      hex.textContent = input.value.toLowerCase();
+      p = { ...p, theme: "Custom", [k]: input.value };
+      apply({ theme: "Custom", [k]: input.value });
+      if (k === "bg") customPreview.style.background = input.value;
+      else if (k === "ink") customPreview.style.color = input.value;
+      else customPreview.querySelectorAll<HTMLElement>(".page-lines i").forEach((i) => (i.style.background = input.value));
+      for (const c of cards) c.radio.checked = false;
+      updateSummary("Custom");
     };
-    pick.append(input, label);
-    custom.append(pick);
+    pick.append(input, text, hex);
+    customFields.append(pick);
   }
+  custom.append(customPreview, customFields);
+
+  const tabButtons = new Map<ThemeTab, HTMLButtonElement>();
+  const showTab = (tab: ThemeTab) => {
+    currentTab = tab;
+    for (const [t, btn] of tabButtons) btn.setAttribute("aria-selected", String(t === tab));
+    swatches.hidden = tab === "Custom";
+    custom.hidden = tab !== "Custom";
+    for (const c of cards) c.el.hidden = c.tab !== tab;
+  };
+  for (const [tab, count] of [["Light", lightThemes.length], ["Dark", darkThemes.length], ["Custom", 0]] as const) {
+    const btn = el("button", "theme-tab");
+    btn.type = "button";
+    btn.setAttribute("role", "tab");
+    btn.textContent = count ? `${tab} ${count}` : tab;
+    btn.onclick = () => showTab(tab);
+    tabs.append(btn);
+    tabButtons.set(tab, btn);
+  }
+
+  themeHead.append(themeSummary, tabs);
+  themeBlock.append(themeHead, swatches, custom);
+  group!.append(themeBlock);
+  updateSummary(p.theme);
+  showTab(currentTab);
   if (isTauri()) background();
   font("body", "Writing font");
   font("mono", "Code font", "Code, LaTeX and raw Markdown");
